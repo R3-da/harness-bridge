@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run hbridge from this checkout instead of the installed copy.
 #
-#   scripts/dev <args>          sandboxed: harness configs live in $HB_SANDBOX
-#   scripts/dev --real <args>   uses your real configs (~/.claude, ~/.codex, ...)
-#   scripts/dev --reset         deletes the sandbox
+#   dev <args>          sandboxed: harness configs live in $HB_SANDBOX
+#   dev --real <args>   uses your real configs (~/.claude, ~/.codex, ...)
+#   dev --reset         deletes the sandbox
 #
 # HB_SANDBOX defaults to ~/.hbridge-sandbox.
 set -euo pipefail
