@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run hbridge from this checkout instead of the installed copy.
+#
+#   scripts/dev <args>          sandboxed: harness configs live in $HB_SANDBOX
+#   scripts/dev --real <args>   uses your real configs (~/.claude, ~/.codex, ...)
+#   scripts/dev --reset         deletes the sandbox
+#
+# HB_SANDBOX defaults to ~/.hbridge-sandbox.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+sandbox="${HB_SANDBOX:-$HOME/.hbridge-sandbox}"
+export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
+
+case "${1:-}" in
+  --real)
+    shift
+    exec python3 -m hbridge "$@"
+    ;;
+  --reset)
+    rm -rf "$sandbox"
+    echo "removed $sandbox"
+    exit 0
+    ;;
+esac
+
+if [ ! -d "$sandbox" ]; then
+  # Seed with a copy of your real catalog so binary paths and keys resolve.
+  mkdir -p "$sandbox/.config/hbridge"
+  real_catalog="${HBRIDGE_CATALOG:-${XDG_CONFIG_HOME:-$HOME/.config}/hbridge/catalog.toml}"
+  [ -f "$real_catalog" ] && cp "$real_catalog" "$sandbox/.config/hbridge/catalog.toml"
+fi
+export HOME="$sandbox"
+export XDG_CONFIG_HOME="$sandbox/.config"
+export XDG_STATE_HOME="$sandbox/.local/state"
+export CLAUDE_CONFIG_DIR="$sandbox/.claude"
+export CODEX_HOME="$sandbox/.codex"
+export PI_CODING_AGENT_DIR="$sandbox/.pi"
+export HERMES_HOME="$sandbox/.hermes"
+unset HBRIDGE_CATALOG
+exec python3 -m hbridge "$@"
