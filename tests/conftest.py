@@ -14,6 +14,7 @@ KEY_VARS = [
     "OPENCODE_GO_API_KEY", "OPENCODE_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY",
     "OPENAI_BASE_URL", "CODEX_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_API_KEY", "HBRIDGE_CATALOG", "OPENCODE_AUTH_FILE",
+    "COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_API_KEY",
 ]
 
 HERMES_FAKE = """#!/usr/bin/env python3
@@ -42,7 +43,7 @@ def home(tmp_path, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("claude", "codex", "kilo", "pi"):
+    for name in ("claude", "codex", "kilo", "pi", "copilot"):
         _exe(bin_dir / name, "#!/bin/sh\nexit 0\n")
     _exe(bin_dir / "hermes", HERMES_FAKE.replace("/usr/bin/env python3", sys.executable))
     env = {
@@ -53,6 +54,8 @@ def home(tmp_path, monkeypatch):
         "CODEX_HOME": tmp_path / ".codex",
         "PI_CODING_AGENT_DIR": tmp_path / ".pi/agent",
         "HERMES_HOME": tmp_path / ".hermes",
+        "COPILOT_HOME": tmp_path / ".copilot",
+        "XDG_CACHE_HOME": tmp_path / ".cache",
     }
     for key, value in env.items():
         Path(value).mkdir(parents=True, exist_ok=True)

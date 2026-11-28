@@ -47,7 +47,7 @@ def test_install_and_uninstall_shims(home, capsys):
     target = home / "shim-bin"
     assert main(["install-shims", "--dir", str(target), "--wrap"]) == 0
     names = {p.name for p in target.iterdir()}
-    assert {"ccuse", "cxuse", "kuse", "piuse", "huse"} <= names
+    assert {"ccuse", "cxuse", "kuse", "piuse", "huse", "cpuse"} <= names
     assert {"claude-go", "claude-or", "claude-openrouter", "codex-openai", "kilo-go", "pi-or"} <= names
     assert {"claude", "codex"} <= names
     assert 'exec hbridge run codex go -- "$@"' in (target / "codex-go").read_text()
@@ -99,4 +99,4 @@ def test_status_reports_missing_harnesses_plainly(home, capsys):
     (home / "bin" / "hermes").unlink()
     assert main(["status"]) == 0
     hermes = [line for line in capsys.readouterr().out.splitlines() if line.startswith("hermes")]
-    assert hermes == ["hermes  -            not installed"]
+    assert hermes == ["hermes   -            not installed"]

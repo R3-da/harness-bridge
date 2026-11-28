@@ -240,6 +240,63 @@ def test_hermes_uses_its_own_config_command(home, catalog, monkeypatch):
     assert launch.argv[1:] == ["--provider", "openrouter", "-m", "deepseek/deepseek-v4.1-flash", "chat"]
 
 
+# --- GitHub Copilot --------------------------------------------------------
+
+def test_copilot_switch_round_trip(home, catalog):
+    settings_path = home / ".copilot/settings.json"
+    settings_path.write_text(json.dumps({"theme": "auto"}))
+    copilot = tools.get(catalog, "cp")
+
+    copilot.set("go")
+    assert json.loads(settings_path.read_text()) == {
+        "theme": "auto", "model": "opencode-go/deepseek-v4.1-flash",
+    }
+    registry = json.loads((home / ".copilot/providers.json").read_text())
+    assert registry["providers"] == [{
+        "name": "opencode-go", "type": "openai", "baseUrl": "https://opencode.ai/zen/go/v1",
+        "wireApi": "completions", "apiKeyCommand": "hbridge key opencode-go",
+    }]
+    assert registry["models"] == [{"id": "deepseek-v4.1-flash", "provider": "opencode-go"}]
+    assert copilot.status() == tools.Status("go", "opencode-go/deepseek-v4.1-flash")
+
+    copilot.set(copilot.resolve("sub"))
+    assert json.loads(settings_path.read_text())["model"] == "auto"
+    # BYOK entries stay: GitHub-hosted and BYOK models coexist.
+    assert json.loads((home / ".copilot/providers.json").read_text()) == registry
+    assert copilot.status() == tools.Status("github", "auto")
+
+
+def test_copilot_keeps_existing_provider_entry(home, catalog):
+    path = home / ".copilot/providers.json"
+    mine = {"name": "openrouter", "type": "openai", "baseUrl": "https://example.test/v1", "apiKey": "x"}
+    path.write_text(json.dumps({"providers": [mine], "models": []}))
+    tools.get(catalog, "copilot").set("openrouter")
+    registry = json.loads(path.read_text())
+    assert registry["providers"] == [mine]
+    assert registry["models"] == [{"id": "deepseek/deepseek-v4.1-flash", "provider": "openrouter"}]
+
+
+def test_copilot_one_shot_leaves_config_alone(home, catalog, monkeypatch):
+    # The key is checked up front, though Copilot fetches it via apiKeyCommand.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    monkeypatch.setenv("COPILOT_PROVIDER_BASE_URL", "https://stale.test")
+    launch = tools.get(catalog, "copilot").launch("openrouter", ["-p", "hi"])
+    assert launch.argv[1:] == ["--model", "openrouter/deepseek/deepseek-v4.1-flash", "-p", "hi"]
+    assert "COPILOT_PROVIDER_BASE_URL" not in launch.env
+    assert not (home / ".copilot/providers.json").exists()
+    registry = json.loads(open(launch.env["COPILOT_PROVIDERS_CONFIG"]).read())
+    assert registry["providers"][0]["apiKeyCommand"] == "hbridge key openrouter"
+
+    sub = tools.get(catalog, "copilot").launch("github", [])
+    assert sub.argv[1:] == ["--model", "auto"]
+    assert "COPILOT_PROVIDERS_CONFIG" not in sub.env
+
+
+def test_copilot_hand_picked_hosted_model_counts_as_subscription(home, catalog):
+    (home / ".copilot/settings.json").write_text(json.dumps({"model": "claude-sonnet-4.6"}))
+    assert tools.get(catalog, "copilot").status() == tools.Status("github", "claude-sonnet-4.6")
+
+
 # --- shared behaviour ------------------------------------------------------
 
 def test_writes_go_through_symlinks(home, catalog):
@@ -268,3 +325,4 @@ def test_unconfigured_harnesses_say_so(home, catalog):
     assert tools.get(catalog, "pi").status() == tools.Status(None, tools.NOT_CONFIGURED)
     assert tools.get(catalog, "kilo").status() == tools.Status(None, tools.NOT_CONFIGURED)
     assert tools.get(catalog, "hermes").status() == tools.Status(None, tools.NOT_CONFIGURED)
+    assert tools.get(catalog, "copilot").status() == tools.Status(None, tools.NOT_CONFIGURED)

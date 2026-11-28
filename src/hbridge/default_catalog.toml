@@ -26,6 +26,11 @@ label = "ChatGPT subscription"
 description = "Each tool's own ChatGPT/Codex login"
 aliases = ["chatgpt", "openai-codex"]
 
+[providers.github]
+label = "GitHub Copilot subscription"
+description = "Copilot CLI's own GitHub login"
+aliases = ["copilot", "gh"]
+
 [providers.go]
 label = "OpenCode Go"
 description = "Flat-rate subscription, one key for every harness"
@@ -213,3 +218,39 @@ key_env = ["OPENCODE_API_KEY"]
 provider = "openrouter"
 model = "deepseek/deepseek-v4.1-flash"
 key_env = ["OPENROUTER_API_KEY"]
+
+# ---------------------------------------------------------------------------
+# GitHub Copilot CLI: `hbridge use copilot <provider>` sets `model` in
+# ~/.copilot/settings.json ($COPILOT_HOME). GitHub-hosted and BYOK models
+# coexist, so OpenCode Go and OpenRouter are providers.json entries (added
+# when missing, with an apiKeyCommand that calls `hbridge key`) selected as
+# `<entry name>/<model>`.
+# ---------------------------------------------------------------------------
+
+[tools.copilot]
+label = "GitHub Copilot"
+binary = "copilot"
+subscription = "github"
+# The legacy single-provider variables would override providers.json.
+unset_env = ["COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_API_KEY"]
+
+[tools.copilot.providers.github]
+model = "auto"
+
+[tools.copilot.providers.go]
+model = "deepseek-v4.1-flash"
+
+[tools.copilot.providers.go.provider_entry]
+name = "opencode-go"
+type = "openai"
+baseUrl = "https://opencode.ai/zen/go/v1"
+wireApi = "completions"
+
+[tools.copilot.providers.openrouter]
+model = "deepseek/deepseek-v4.1-flash"
+
+[tools.copilot.providers.openrouter.provider_entry]
+name = "openrouter"
+type = "openai"
+baseUrl = "https://openrouter.ai/api/v1"
+wireApi = "completions"

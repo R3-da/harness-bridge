@@ -64,7 +64,7 @@ in
       '';
       description = ''
         Harness packages to install and launch, keyed by tool name (`claude`,
-        `codex`, `kilo`, `pi`, `hermes`). hbridge runs them by store path,
+        `codex`, `kilo`, `pi`, `hermes`, `copilot`). hbridge runs them by store path,
         which {option}`programs.hbridge.shims.wrap` requires: the wrappers
         take over the profile's `claude`, `codex`, ... entries. The packages'
         other binaries stay on PATH.
@@ -103,7 +103,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Install ccuse, cxuse, kuse, piuse, huse and the <tool>-<provider> one-shots.";
+        description = "Install ccuse, cxuse, kuse, piuse, huse, cpuse and the <tool>-<provider> one-shots.";
       };
       wrap = lib.mkOption {
         type = lib.types.bool;

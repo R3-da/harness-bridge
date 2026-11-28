@@ -516,8 +516,114 @@ class Hermes(Tool):
         return ["--provider", target, "-m", model]
 
 
+# ---------------------------------------------------------------------------
+# GitHub Copilot CLI
+# ---------------------------------------------------------------------------
+
+
+class Copilot(Tool):
+    """Copilot CLI: GitHub-hosted models plus BYOK providers in providers.json.
+
+    Both kinds coexist, so the permanent switch only moves `model` in
+    settings.json; a BYOK provider is added to providers.json (with an
+    `apiKeyCommand`, never the key) when it is missing.
+    """
+
+    name = "copilot"
+
+    def home(self) -> Path:
+        base = os.environ.get("COPILOT_HOME")
+        return expand(base) if base else expand("~/.copilot")
+
+    def default_config(self) -> Path:
+        return self.home() / "settings.json"
+
+    def providers_path(self) -> Path:
+        configured = self.spec.get("providers_config") or os.environ.get("COPILOT_PROVIDERS_CONFIG")
+        return expand(configured) if configured else self.home() / "providers.json"
+
+    def entry(self, provider: str) -> dict[str, Any] | None:
+        table = self.provider_spec(provider).get("provider_entry")
+        if not table:
+            return None
+        entry = dict(table)
+        if not isinstance(entry.get("name"), str) or not isinstance(entry.get("baseUrl"), str):
+            raise HBridgeError(f"copilot: provider '{provider}' provider_entry needs name and baseUrl")
+        command = self.credential_command(provider)
+        if command and not {"apiKey", "apiKeyCommand", "bearerToken"} & entry.keys():
+            entry["apiKeyCommand"] = shlex.join(command)
+        return entry
+
+    def model(self, provider: str) -> str:
+        """The value `--model` and settings.json take: `<provider>/<id>` for BYOK."""
+        model = self.provider_spec(provider).get("model")
+        if not isinstance(model, str):
+            raise HBridgeError(f"copilot: provider '{provider}' needs model")
+        entry = self.entry(provider)
+        return f"{entry['name']}/{model}" if entry else model
+
+    def with_entry(self, registry: dict[str, Any], provider: str) -> dict[str, Any]:
+        """Add the provider and model to a providers.json registry if missing."""
+        entry = self.entry(provider)
+        if not entry:
+            return registry
+        registry = dict(registry)
+        providers = list(registry.get("providers") or [])
+        if not any(isinstance(p, dict) and p.get("name") == entry["name"] for p in providers):
+            providers.append(entry)
+        models = list(registry.get("models") or [])
+        model_id = self.provider_spec(provider)["model"]
+        if not any(
+            isinstance(m, dict) and m.get("provider") == entry["name"] and m.get("id") == model_id
+            for m in models
+        ):
+            models.append({"id": model_id, "provider": entry["name"]})
+        registry["providers"], registry["models"] = providers, models
+        return registry
+
+    def set(self, provider: str) -> str:
+        model = self.model(provider)
+        if self.entry(provider):
+            path = self.providers_path()
+            registry = read_json(path)
+            updated = self.with_entry(registry, provider)
+            if updated != registry:
+                write_json(path, updated)
+        path = self.config_path()
+        settings = read_json(path)
+        settings["model"] = model
+        write_json(path, settings)
+        return f"copilot: {provider} ({model}, {path})"
+
+    def status(self) -> Status:
+        model = read_json(self.config_path()).get("model")
+        if not model:
+            return Status(None, NOT_CONFIGURED)
+        model = str(model)
+        prefix = model.partition("/")[0]
+        hosted = None
+        for name, spec in self.catalog.tool_providers(self.name).items():
+            entry = spec.get("provider_entry")
+            if entry and entry.get("name") == prefix:
+                return Status(name, model)
+            if not entry and hosted is None:
+                hosted = name
+        # Anything that is not a BYOK provider's model is GitHub-hosted.
+        return Status(hosted, model)
+
+    def launch_args(self, provider, env):
+        if self.entry(provider):
+            # A one-shot never edits providers.json: run against a copy that
+            # has the provider (it holds a key command, not the key).
+            registry = self.with_entry(read_json(self.providers_path()), provider)
+            path = _xdg("XDG_CACHE_HOME", "~/.cache") / "hbridge" / f"copilot-providers-{provider}.json"
+            write_json(path, registry)
+            env["COPILOT_PROVIDERS_CONFIG"] = str(path)
+        return ["--model", self.model(provider)]
+
+
 ADAPTERS: dict[str, type[Tool]] = {
-    cls.name: cls for cls in (Claude, Codex, Kilo, Pi, Hermes)
+    cls.name: cls for cls in (Claude, Codex, Kilo, Pi, Hermes, Copilot)
 }
 
 TOOL_ALIASES = {
@@ -527,6 +633,9 @@ TOOL_ALIASES = {
     "k": "kilo",
     "kilocode": "kilo",
     "h": "hermes",
+    "cp": "copilot",
+    "gh-copilot": "copilot",
+    "github-copilot": "copilot",
 }
 
 

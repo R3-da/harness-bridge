@@ -91,7 +91,7 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
                 for provider in catalog.tool_providers(name)
             },
             "switch_command": tool.spec.get("switch_command")
-            or {"claude": "ccuse", "codex": "cxuse", "kilo": "kuse", "pi": "piuse", "hermes": "huse"}.get(name),
+            or {"claude": "ccuse", "codex": "cxuse", "kilo": "kuse", "pi": "piuse", "hermes": "huse", "copilot": "cpuse"}.get(name),
             "provider": None,
             "detail": "",
             "error": None,

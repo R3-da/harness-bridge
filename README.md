@@ -29,7 +29,7 @@ $ kilo-or             # one Kilo session on OpenRouter; config untouched
 ```
 
 Supported harnesses: **Claude Code**, **Codex** (CLI, TUI and the ChatGPT
-desktop app), **Kilo**, **Pi** and **Hermes**. No dependencies beyond
+desktop app), **Kilo**, **Pi**, **Hermes** and **GitHub Copilot CLI**. No dependencies beyond
 Python 3.11+.
 
 ## Why
@@ -79,8 +79,10 @@ hbridge install-shims [--dir D] [--wrap] [tool...]
 hbridge uninstall-shims [--dir D]
 ```
 
-Tools: `claude` (`cc`), `codex` (`cx`), `kilo` (`k`), `pi`, `hermes` (`h`).
-Providers: `anthropic`, `openai`, `go` (`opencode-go`), `openrouter` (`or`).
+Tools: `claude` (`cc`), `codex` (`cx`), `kilo` (`k`), `pi`, `hermes` (`h`),
+`copilot` (`cp`).
+Providers: `anthropic`, `openai`, `github` (`copilot`), `go` (`opencode-go`),
+`openrouter` (`or`).
 `sub` / `subscription` always means the tool's own subscription.
 
 ### Shims
@@ -89,7 +91,7 @@ Providers: `anthropic`, `openai`, `go` (`opencode-go`), `openrouter` (`or`).
 
 | Shim | Runs |
 | --- | --- |
-| `ccuse`, `cxuse`, `kuse`, `piuse`, `huse` | `hbridge use <tool> "$@"` |
+| `ccuse`, `cxuse`, `kuse`, `piuse`, `huse`, `cpuse` | `hbridge use <tool> "$@"` |
 | `<tool>-<provider>`, e.g. `claude-go`, `codex-or`, `kilo-openai` | `hbridge run <tool> <provider> -- "$@"` |
 | with `--wrap`: `claude`, `codex`, … | `hbridge run <tool> default -- "$@"` |
 
@@ -201,6 +203,16 @@ What each permanent switch edits, and the traps it handles:
   plugins and unrelated settings are preserved. OpenCode Go requires Hermes
   0.21.5 or newer, the first release that sends the `x-opencode-session`
   header.
+- **GitHub Copilot CLI**. Sets `model` in `settings.json` (`$COPILOT_HOME`,
+  default `~/.copilot`). GitHub-hosted and BYOK models coexist, so switching
+  to OpenCode Go or OpenRouter also adds that provider and model to
+  `providers.json` when they are missing, with an `apiKeyCommand` that runs
+  `hbridge key`; an entry you already have is never touched. BYOK models are
+  selected as `<entry name>/<model>`. One-shots pass `--model` and point
+  `COPILOT_PROVIDERS_CONFIG` at a copy with the entry, leaving your
+  `providers.json` alone. Launches unset the legacy
+  `COPILOT_PROVIDER_BASE_URL` / `COPILOT_PROVIDER_API_KEY`, which would
+  otherwise take over.
 
 Writes go through symlinks, so files managed by home-manager, stow or chezmoi
 stay linked to your dotfiles repository. Every write is atomic and keeps the

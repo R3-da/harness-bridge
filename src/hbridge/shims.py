@@ -17,6 +17,7 @@ DEFAULT_SWITCH = {
     "kilo": "kuse",
     "pi": "piuse",
     "hermes": "huse",
+    "copilot": "cpuse",
 }
 
 
