@@ -297,6 +297,15 @@ def test_copilot_hand_picked_hosted_model_counts_as_subscription(home, catalog):
     assert tools.get(catalog, "copilot").status() == tools.Status("github", "claude-sonnet-4.6")
 
 
+def test_copilot_key_command_is_portable_across_homes(home, monkeypatch):
+    (home / "catalog.toml").write_text(f'[settings]\nself = "{home}/.nix-profile/bin/hbridge"\n')
+    from hbridge.catalog import Catalog
+    monkeypatch.setenv("HOME", str(home))
+    tools.get(Catalog.load(), "copilot").set("go")
+    registry = json.loads((home / ".copilot/providers.json").read_text())
+    assert registry["providers"][0]["apiKeyCommand"] == "$HOME/.nix-profile/bin/hbridge key opencode-go"
+
+
 # --- shared behaviour ------------------------------------------------------
 
 def test_writes_go_through_symlinks(home, catalog):

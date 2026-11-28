@@ -551,8 +551,20 @@ class Copilot(Tool):
             raise HBridgeError(f"copilot: provider '{provider}' provider_entry needs name and baseUrl")
         command = self.credential_command(provider)
         if command and not {"apiKey", "apiKeyCommand", "bearerToken"} & entry.keys():
-            entry["apiKeyCommand"] = shlex.join(command)
+            entry["apiKeyCommand"] = self.shell_command(command)
         return entry
+
+    @staticmethod
+    def shell_command(command: list[str]) -> str:
+        """Copilot runs apiKeyCommand through a shell: write a path under the
+        home directory as $HOME/..., so a providers.json shared between
+        machines with different home paths keeps working."""
+        text = shlex.join(command)
+        home = str(Path.home())
+        first = command[0]
+        if first.startswith(home + os.sep) and shlex.quote(first) == first:
+            text = "$HOME" + text[len(home):]
+        return text
 
     def model(self, provider: str) -> str:
         """The value `--model` and settings.json take: `<provider>/<id>` for BYOK."""
