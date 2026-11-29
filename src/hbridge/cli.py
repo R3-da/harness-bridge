@@ -9,7 +9,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from hbridge import HBridgeError, __version__, credentials, shims, tools
+from hbridge import HBridgeError, __version__, credentials, keystore, shims, tools
 from hbridge.catalog import Catalog, user_catalog_path
 from hbridge.files import expand
 
@@ -111,10 +111,48 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 127  # pragma: no cover
 
 
+KEY_ACTIONS = ("get", "set", "remove", "list")
+
+
 def cmd_key(args: argparse.Namespace) -> int:
     catalog = _catalog(args)
-    sys.stdout.write(credentials.require(catalog, args.credential) + "\n")
+    words = list(args.words)
+    action = words.pop(0) if words and words[0] in KEY_ACTIONS else "get"
+    if action == "list":
+        for name in catalog.credentials:
+            key, tried = credentials.resolve(catalog, name)
+            print(f"{name:<14} {'from ' + tried[-1] if key else 'missing'}")
+        return 0
+    if len(words) != 1:
+        raise HBridgeError(f"usage: hbridge key {action} <credential>")
+    name = words[0]
+    if name not in catalog.credentials:
+        raise HBridgeError(f"unknown credential '{name}' (known: {', '.join(catalog.credentials)})")
+    if action == "get":
+        sys.stdout.write(credentials.require(catalog, name) + "\n")
+    elif action == "set":
+        if sys.stdin.isatty():
+            import getpass
+            value = getpass.getpass(f"{name} key (input hidden): ")
+        else:
+            value = sys.stdin.read()
+        print(f"saved {name} key in {keystore.put(name, value)}")
+    else:
+        if keystore.remove(name):
+            print(f"removed {name} key from {keystore.describe()}")
+        else:
+            print(f"no {name} key saved in {keystore.describe()}")
     return 0
+
+
+def cmd_login(args: argparse.Namespace) -> int:
+    catalog = _catalog(args)
+    tool = tools.get(catalog, tools.TOOL_ALIASES.get(args.tool, args.tool))
+    argv = tool.login_argv()
+    if argv is None:
+        raise HBridgeError(f"{tool.name} has no login command in the catalog (or is not installed)")
+    os.execv(argv[0], argv)
+    return 127  # pragma: no cover
 
 
 def cmd_providers(args: argparse.Namespace) -> int:
@@ -247,9 +285,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--print", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("key", help="print a credential (used by Codex auth commands and apiKeyHelper)")
-    p.add_argument("credential")
+    p = sub.add_parser(
+        "key",
+        help="print, save or remove an API key",
+        description="hbridge key <credential> prints a key (used by Codex auth commands and "
+        "apiKeyHelper). hbridge key set|remove <credential> saves or removes a key in "
+        "hbridge's own store, which wins over catalog sources; hbridge key list shows where "
+        "each key comes from.",
+    )
+    p.add_argument("words", nargs="+", metavar="[get|set|remove|list] credential")
     p.set_defaults(func=cmd_key)
+
+    p = sub.add_parser("login", help="run a harness's own subscription login")
+    p.add_argument("tool")
+    p.set_defaults(func=cmd_login)
 
     p = sub.add_parser("providers", help="list the providers and models each harness can use")
     p.add_argument("tools", nargs="*")

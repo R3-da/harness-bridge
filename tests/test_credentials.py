@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from hbridge import HBridgeError, credentials
+from hbridge import HBridgeError, credentials, keystore
 from hbridge.catalog import Catalog
 
 
@@ -33,5 +33,24 @@ sources = [{{ file = "{home}/k" }}]
 
 
 def test_missing_key_lists_sources(catalog):
-    with pytest.raises(HBridgeError, match="tried: env OPENROUTER_API_KEY"):
+    with pytest.raises(HBridgeError, match=r"tried: hbridge \(.*\); env OPENROUTER_API_KEY"):
         credentials.require(catalog, "openrouter")
+
+
+def test_saved_key_wins_and_removal_falls_back(catalog, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key-1234")
+    keystore.put("openrouter", "saved-key-5678")
+    key, tried = credentials.resolve(catalog, "openrouter")
+    assert key == "saved-key-5678" and tried == [keystore.describe()]
+    path = keystore._dir() / "openrouter"
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    assert keystore.remove("openrouter") is True
+    assert credentials.require(catalog, "openrouter") == "env-key-1234"
+    assert keystore.remove("openrouter") is False
+
+
+@pytest.mark.parametrize("bad", ["", "short", "has space in it", 'quo"te-key-123', "back\\slash-key"])
+def test_malformed_keys_are_rejected_without_echo(bad):
+    with pytest.raises(HBridgeError) as error:
+        keystore.put("openrouter", bad)
+    assert bad.strip() == "" or bad not in str(error.value)

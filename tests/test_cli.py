@@ -43,6 +43,20 @@ def test_key_command(home, go_key, capsys):
     assert capsys.readouterr().out == "go-secret\n"
 
 
+def test_key_set_list_remove(home, capsys, monkeypatch):
+    import io
+    monkeypatch.setattr(sys, "stdin", io.StringIO("or-saved-secret-1\n"))
+    assert main(["key", "set", "openrouter"]) == 0
+    assert "or-saved-secret-1" not in capsys.readouterr().out
+    assert main(["key", "get", "openrouter"]) == 0
+    assert capsys.readouterr().out == "or-saved-secret-1\n"
+    assert main(["key", "list"]) == 0
+    listing = capsys.readouterr().out
+    assert "openrouter" in listing and "from hbridge" in listing and "or-saved-secret-1" not in listing
+    assert main(["key", "remove", "openrouter"]) == 0
+    assert "removed" in capsys.readouterr().out
+
+
 def test_install_and_uninstall_shims(home, capsys):
     target = home / "shim-bin"
     assert main(["install-shims", "--dir", str(target), "--wrap"]) == 0

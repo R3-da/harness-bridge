@@ -71,6 +71,10 @@ hbridge run <tool> [provider] [-- args]
                                    launch; with a provider, only for this run
 hbridge providers [tool...]       what each harness can use
 hbridge key <credential>          print a key (used by config-file helpers)
+hbridge key set|remove <credential>
+                                   save (hidden prompt or stdin) or remove a key
+hbridge key list                  where each key comes from (never the value)
+hbridge login <tool>              run the harness's own subscription login
 hbridge doctor                    check binaries, configs and credentials
 hbridge ui [--port N] [--no-open]  the routing page in a browser
 hbridge catalog [--path]          the merged catalog as JSON
@@ -119,6 +123,14 @@ harness lists the matching `ccuse` / `codex-go` style commands. The page
 refreshes every few seconds, so switches made from the terminal show up too.
 Keyboard: Tab to a harness, Enter, Tab to a provider, Enter; Esc cancels.
 
+Provider cards also manage access. A key provider has **Add key** (or
+**Replace** / **Remove**): paste the key into a masked field and it is saved
+in hbridge's key store, never shown again. A subscription card lists each
+harness that signs in to it, whether it is logged in, and a **Log in** button
+that starts the harness's own login (`claude auth login`, `codex login`,
+`copilot login`) so you finish it in your browser. If a login needs a
+terminal, the page says so and names the command to run.
+
 The page is served by Python's standard library on `127.0.0.1` only. It
 needs no extra installs. Every request must carry the random token in the
 URL that `hbridge ui` prints, and requests whose `Host` is not the loopback
@@ -148,8 +160,14 @@ with comments.
 
 ### Credentials
 
-Keys are read from the sources you list, first match wins. They are never
-written into a config file:
+A key saved with `hbridge key set` (or **Add key** on the routing page) wins
+over everything else. It goes to the macOS Keychain or the Linux Secret
+Service (service `hbridge`), or to a `0600` file under
+`~/.config/hbridge/keys/` when neither exists or `HBRIDGE_KEYSTORE=file` is
+set. Remove it and the catalog sources apply again.
+
+Otherwise keys are read from the sources you list, first match wins. They
+are never written into a config file:
 
 ```toml
 [credentials.opencode-go]
@@ -265,7 +283,12 @@ uv run --with pytest python -m pytest      # or: nix flake check
 ```
 
 The tests use fake harness binaries and a temporary `HOME`; they never touch
-your real configuration.
+your real configuration or Keychain.
+
+To try changes by hand, run `dev <args>` from the checkout (direnv puts
+`scripts/` on `PATH`). It runs this checkout's code with every harness config,
+and any key you save, inside `~/.hbridge-sandbox`; `dev --real` uses your real
+configs and `dev --reset` wipes the sandbox.
 
 `scripts/capture_media.py` regenerates the screenshots and the demo GIF in
 `docs/assets/` from a throwaway demo home (see its docstring).

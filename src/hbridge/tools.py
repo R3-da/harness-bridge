@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -83,6 +84,35 @@ class Tool:
     def __init__(self, catalog: Catalog):
         self.catalog = catalog
         self.spec = catalog.tool(self.name)
+
+    # -- subscription login -------------------------------------------------
+
+    def login_argv(self) -> list[str] | None:
+        """The harness's own subscription login command, if it has one."""
+        args = self.spec.get("login")
+        binary = which(self.spec.get("binary") or self.name, dict(os.environ))
+        return [binary, *args] if args and binary else None
+
+    def logged_in(self) -> bool | None:
+        """True/False from the harness's login status command; None if unknown."""
+        args = self.spec.get("login_status")
+        binary = which(self.spec.get("binary") or self.name, dict(os.environ))
+        if not args or not binary:
+            return None
+        try:
+            result = subprocess.run(
+                [binary, *args], capture_output=True, text=True, timeout=15,
+                stdin=subprocess.DEVNULL, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        output = (result.stdout + result.stderr).strip()
+        if output.startswith("{"):
+            try:
+                return bool(json.loads(output).get("loggedIn"))
+            except ValueError:
+                pass
+        return result.returncode == 0 and "not logged in" not in output.lower()
 
     # -- configuration ------------------------------------------------------
 

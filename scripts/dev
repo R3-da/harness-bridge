@@ -48,4 +48,6 @@ export CODEX_HOME="$sandbox/.codex"
 export PI_CODING_AGENT_DIR="$sandbox/.pi"
 export HERMES_HOME="$sandbox/.hermes"
 unset HBRIDGE_CATALOG
+# Keys saved from the sandbox stay in the sandbox, not your Keychain.
+export HBRIDGE_KEYSTORE=file
 exec python3 -m hbridge "$@"

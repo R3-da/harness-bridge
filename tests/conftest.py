@@ -36,6 +36,13 @@ def _exe(path: Path, text: str) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def isolated_keystore(tmp_path, monkeypatch):
+    """Never touch the real Keychain: saved keys go to files under tmp."""
+    monkeypatch.setenv("HBRIDGE_KEYSTORE", "file")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """An isolated HOME with fake harness binaries on PATH."""

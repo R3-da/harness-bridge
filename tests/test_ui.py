@@ -116,3 +116,56 @@ def test_sandbox_paths_are_not_shown_as_home(home):
     state = ui.build_state(Catalog.load())
     codex = next(t for t in state["tools"] if t["id"] == "codex")
     assert codex["config"] == str(home / ".codex" / "config.toml")
+
+
+def test_key_endpoints_never_echo_the_key(server, home):
+    secret = "sk-or-test-secret-123456"
+    status, body = request(server, "POST", "/api/key", body={"credential": "openrouter", "key": secret})
+    assert status == 200, body
+    data = json.loads(body)
+    assert secret not in body.decode()
+    openrouter = next(p for p in data["state"]["providers"] if p["id"] == "openrouter")
+    assert openrouter["has_key"] and openrouter["key_saved"]
+    status, body = request(server, "GET", "/api/state")
+    assert secret not in body.decode()
+    # A malformed key is refused without quoting it back.
+    status, body = request(server, "POST", "/api/key", body={"credential": "openrouter", "key": "bad key here"})
+    assert status == 422 and b"bad key here" not in body
+    status, body = request(server, "POST", "/api/key", body={"credential": "nope", "key": secret})
+    assert status == 422 and secret.encode() not in body
+    status, body = request(server, "POST", "/api/key/remove", body={"credential": "openrouter"})
+    assert status == 200
+    openrouter = next(p for p in json.loads(body)["state"]["providers"] if p["id"] == "openrouter")
+    assert not openrouter["has_key"]
+    # No config file hbridge wrote holds the key.
+    for path in home.rglob("*"):
+        if path.is_file() and "keys" not in path.parts:
+            assert secret not in path.read_text(errors="ignore")
+
+
+def test_login_starts_the_harness_login(server, home):
+    import stat
+    fake = home / "bin" / "codex"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1 $2" = "login status" ]; then echo "Not logged in"; exit 1; fi\n'
+        'echo "Open https://auth.example.test/login?x=1 to sign in"; sleep 5\n'
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    status, body = request(server, "POST", "/api/login", body={"tool": "codex"})
+    assert status == 200, body
+    data = json.loads(body)
+    assert data["message"] == "https://auth.example.test/login?x=1"
+    codex = next(t for t in data["state"]["tools"] if t["id"] == "codex")
+    assert codex["login"]["running"] is True and codex["login"]["command"] == "codex login"
+    server.logins["codex"].kill()
+
+
+def test_login_that_needs_a_terminal_says_so(server, home):
+    import stat
+    fake = home / "bin" / "codex"
+    fake.write_text("#!/bin/sh\necho 'stdin is not a terminal' >&2; exit 2\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    status, body = request(server, "POST", "/api/login", body={"tool": "codex"})
+    assert status == 422
+    assert "codex login" in json.loads(body)["error"]

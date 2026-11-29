@@ -7,7 +7,7 @@ import os
 import subprocess
 from typing import Any
 
-from hbridge import HBridgeError
+from hbridge import HBridgeError, keystore
 from hbridge.catalog import Catalog
 from hbridge.files import expand
 
@@ -71,7 +71,11 @@ def resolve(
     spec = catalog.credentials.get(name)
     if spec is None:
         raise HBridgeError(f"unknown credential '{name}'")
-    tried: list[str] = []
+    # A key saved in hbridge wins over every catalog source.
+    tried: list[str] = [keystore.describe()]
+    saved = keystore.get(name)
+    if saved:
+        return saved, tried
     for source in spec.get("sources") or []:
         tried.append(describe(source))
         value = _from_source(source, env)

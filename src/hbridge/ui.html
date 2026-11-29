@@ -140,6 +140,43 @@ button.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
 .provider .linked { margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap; }
 .provider .key { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
 .provider .key.bad { color: var(--warn); }
+.provider[role="button"] { cursor: pointer; }
+.provider[role="button"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.access { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.access .row { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.access .row .who { color: var(--text); }
+.access .row .state { color: var(--muted); }
+.access .row .state.ok { color: var(--ok); }
+.access .row .state.bad { color: var(--warn); }
+.access .row .spacer { flex: 1; }
+.act {
+  font: inherit; font-size: 12px; line-height: 1; padding: 5px 9px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
+.act:hover { border-color: var(--edge); background: var(--surface-2); }
+.act:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.act.primary { background: var(--text); color: var(--surface); border-color: var(--text); }
+.act.primary:hover { opacity: .88; background: var(--text); }
+.act.quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.act.quiet:hover { color: var(--warn); background: transparent; }
+.act[disabled] { opacity: .5; cursor: default; }
+a.act { text-decoration: none; }
+
+dialog.key-dialog {
+  border: 1px solid var(--border); border-radius: 14px; padding: 20px; width: min(420px, calc(100vw - 32px));
+  background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, .18);
+}
+dialog.key-dialog::backdrop { background: rgba(20, 20, 19, .35); }
+.key-dialog h3 { margin: 0 0 4px; font-size: 15px; }
+.key-dialog p { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+.key-dialog input {
+  width: 100%; box-sizing: border-box; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+.key-dialog input:focus { outline: 2px solid var(--focus); outline-offset: 0; border-color: transparent; }
+.key-dialog .error { color: var(--warn); font-size: 12.5px; min-height: 18px; margin: 6px 0 0; }
+.key-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.key-dialog .act { font-size: 13px; padding: 7px 12px; }
 
 .detail {
   margin-top: 28px; background: var(--surface); border: 1px solid var(--border);
@@ -201,6 +238,18 @@ button.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
   <div id="where" class="where"></div>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<dialog class="key-dialog" id="key-dialog" aria-labelledby="key-title">
+  <form method="dialog" id="key-form">
+    <h3 id="key-title">Add key</h3>
+    <p id="key-note"></p>
+    <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the API key" aria-label="API key">
+    <div class="error" id="key-error" role="alert"></div>
+    <div class="buttons">
+      <button class="act" type="button" id="key-cancel">Cancel</button>
+      <button class="act primary" type="submit" id="key-save">Save key</button>
+    </div>
+  </form>
+</dialog>
 <script>
 "use strict";
 const TOKEN = "__HBRIDGE_TOKEN__";
@@ -304,24 +353,64 @@ function toolCard(tool) {
   }, children);
 }
 
+function accessRows(provider) {
+  const rows = [];
+  if (provider.credential) {
+    const where = provider.key_saved ? "saved in hbridge" : provider.key_source;
+    rows.push(el("div", { class: "row" },
+      provider.has_key
+        ? el("span", { class: "state ok" }, "✓ key ", el("span", { class: "mono", title: provider.key_source }, provider.key_saved ? "saved in hbridge" : "from " + where))
+        : el("span", { class: "state bad" }, `⚠ no ${provider.credential} key`),
+      el("span", { class: "spacer" }),
+      provider.has_key && provider.key_saved
+        ? el("button", { class: "act quiet", type: "button", onclick: () => removeKey(provider) }, "Remove") : null,
+      el("button", { class: "act" + (provider.has_key ? "" : " primary"), type: "button", onclick: () => openKeyDialog(provider) },
+        provider.has_key ? "Replace" : "Add key"),
+    ));
+    if (!provider.has_key && provider.key_tried.length) {
+      rows.push(el("div", { class: "row" }, el("span", { class: "tried mono" }, "checked: " + provider.key_tried.join("; "))));
+    }
+    return rows;
+  }
+  // A subscription: each harness signs in with its own login.
+  const tools = state.tools.filter((t) => t.installed && t.subscription === provider.id && t.login);
+  for (const tool of tools) {
+    const { logged_in: ok, running, checking } = tool.login;
+    const status = running ? el("span", { class: "state" }, "finish in your browser…")
+      : checking ? el("span", { class: "state" }, "checking…")
+      : ok === true ? el("span", { class: "state ok" }, "✓ logged in")
+      : ok === false ? el("span", { class: "state bad" }, "not logged in")
+      : el("span", { class: "state" }, "login status unknown");
+    rows.push(el("div", { class: "row" },
+      el("span", { class: "who" }, tool.label), status, el("span", { class: "spacer" }),
+      running && loginUrls[tool.id] ? el("a", { class: "act", href: loginUrls[tool.id], target: "_blank", rel: "noopener noreferrer" }, "Open page") : null,
+      running ? null : el("button", { class: "act" + (ok === false ? " primary" : ""), type: "button",
+        title: tool.login.command, onclick: () => login(tool) }, ok === true ? "Log in again" : "Log in"),
+    ));
+  }
+  if (!rows.length) rows.push(el("div", { class: "row" }, el("span", { class: "state" }, "No key needed")));
+  return rows;
+}
+
 function providerCard(provider) {
   const linked = state.tools.filter((t) => t.installed && t.provider === provider.id);
-  let key;
-  if (!provider.credential) key = el("div", { class: "key" }, "No key needed");
-  else if (provider.has_key) key = el("div", { class: "key" }, "✓ key from ", el("span", { class: "mono" }, provider.key_source));
-  else key = el("div", { class: "key bad" }, `⚠ no key found for “${provider.credential}”`,
-    provider.key_tried.length ? el("span", { class: "tried mono" }, "checked: " + provider.key_tried.join("; ")) : null);
-  return el("button", {
+  const pick = () => { if (selected) link(selected, provider.id); };
+  return el("div", {
     class: "card provider",
-    type: "button",
+    role: "button",
+    tabindex: "0",
     dataset: { provider: provider.id },
     "aria-label": `${provider.label}. ${provider.description}`,
-    onclick: () => { if (selected) link(selected, provider.id); },
+    onclick: (event) => { if (!event.target.closest(".access")) pick(); },
+    onkeydown: (event) => {
+      if (event.target !== event.currentTarget) return;
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(); }
+    },
   },
     el("div", { class: "title" },
       el("span", { class: "swatch", style: `background:${color(provider.id)}` }), provider.label),
     el("div", { class: "meta" }, provider.description),
-    key,
+    el("div", { class: "access" }, accessRows(provider)),
     linked.length ? el("div", { class: "linked" }, linked.map((t) => el("span", { class: "chip" }, t.label))) : null,
   );
 }
@@ -378,7 +467,7 @@ function markTargets() {
     const id = card.dataset.provider;
     card.classList.toggle("valid", !!tool && tool.supported.includes(id) && tool.provider !== id);
     card.classList.toggle("invalid", !!tool && !tool.supported.includes(id));
-    card.toggleAttribute("disabled", !!tool && !tool.supported.includes(id));
+    card.setAttribute("aria-disabled", String(!!tool && !tool.supported.includes(id)));
   }
 }
 
@@ -620,6 +709,64 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && selected) { selected = null; render(); }
 });
 window.addEventListener("resize", () => { shown.clear(); drawLinks(); });
+
+// --------------------------------------------------------- keys and logins
+
+const loginUrls = {};
+let keyTarget = null;
+
+function openKeyDialog(provider) {
+  keyTarget = provider;
+  $("key-title").textContent = `${provider.has_key ? "Replace" : "Add"} ${provider.label} key`;
+  $("key-note").textContent = `Saved in ${state.keystore}. It takes priority over other sources and is never shown again.`;
+  $("key-input").value = "";
+  $("key-error").textContent = "";
+  $("key-dialog").showModal();
+  $("key-input").focus();
+}
+
+$("key-cancel").addEventListener("click", () => $("key-dialog").close());
+$("key-dialog").addEventListener("close", () => { $("key-input").value = ""; keyTarget = null; });
+$("key-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const provider = keyTarget;
+  const key = $("key-input").value.trim();
+  if (!provider) return;
+  if (!key) { $("key-error").textContent = "Paste a key first."; return; }
+  $("key-save").disabled = true;
+  try {
+    const result = await api("/api/key", { method: "POST", body: JSON.stringify({ credential: provider.credential, key }) });
+    $("key-dialog").close();
+    apply(result.state, true);
+    toast(`${provider.label} key ${result.message}`);
+  } catch (error) {
+    $("key-error").textContent = error.message;
+  } finally {
+    $("key-save").disabled = false;
+  }
+});
+
+async function removeKey(provider) {
+  if (!confirm(`Remove the ${provider.label} key saved in hbridge? Other sources will be used again.`)) return;
+  try {
+    const result = await api("/api/key/remove", { method: "POST", body: JSON.stringify({ credential: provider.credential }) });
+    apply(result.state, true);
+    toast(`${provider.label} key ${result.message}`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function login(tool) {
+  try {
+    const result = await api("/api/login", { method: "POST", body: JSON.stringify({ tool: tool.id }) });
+    if (result.message.startsWith("https://")) loginUrls[tool.id] = result.message;
+    apply(result.state, true);
+    toast(`${tool.label}: finish logging in in your browser`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
 
 async function link(toolId, providerId) {
   const tool = toolById(toolId);

@@ -50,6 +50,9 @@ shim_names = ["openrouter", "or"]
 # wins. Keys are only ever injected into a process environment or printed by
 # `hbridge key <name>`; they are never written into a config file.
 #
+# A key saved with `hbridge key set` (or on the routing page) is checked
+# before these sources; see keystore.py.
+#
 # Source kinds:
 #   { env = "NAME" }                         an environment variable
 #   { file = "~/path" }                      a file holding the key
@@ -82,6 +85,9 @@ sources = [
 label = "Claude Code"
 binary = "claude"
 subscription = "anthropic"
+# Subscription login, run as `<binary> <args>`; status must exit 0 when logged in.
+login = ["auth", "login"]
+login_status = ["auth", "status", "--json"]
 # Environment variable that carries the provider key at launch.
 token_env = "ANTHROPIC_AUTH_TOKEN"
 
@@ -113,6 +119,8 @@ CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = "1"
 label = "Codex"
 binary = "codex"
 subscription = "openai"
+login = ["login"]
+login_status = ["login", "status"]
 # An inherited key beats the stored ChatGPT login and would silently move
 # you off the subscription.
 unset_env = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"]
@@ -231,6 +239,8 @@ key_env = ["OPENROUTER_API_KEY"]
 label = "GitHub Copilot"
 binary = "copilot"
 subscription = "github"
+# Copilot CLI has no login status command, so its state shows as unknown.
+login = ["login"]
 # The legacy single-provider variables would override providers.json.
 unset_env = ["COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_API_KEY"]
 

@@ -10,6 +10,11 @@ whether a credential resolves and from which kind of source.
 from __future__ import annotations
 
 import json
+import re
+import shlex
+import subprocess
+import tempfile
+import time
 import os
 import pwd
 import secrets
@@ -22,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from hbridge import HBridgeError, __version__, credentials, tools
+from hbridge import HBridgeError, __version__, credentials, keystore, tools
 from hbridge.catalog import Catalog
 
 MAX_BODY = 64 * 1024
@@ -55,8 +60,69 @@ def display(text: str | None) -> str | None:
     return text.replace(home + "/", "~/") if home not in ("", "/") else text
 
 
-def build_state(catalog: Catalog) -> dict[str, Any]:
+# Login status commands start a whole harness (about a second each), so they
+# run in the background and the page gets the last answer straight away.
+_login_cache: dict[str, tuple[float, bool | None]] = {}
+_login_checking: set[str] = set()
+_login_lock = threading.Lock()
+LOGIN_TTL = 15.0
+
+
+def _check_login(tool: tools.Tool) -> None:
+    try:
+        value = tool.logged_in()
+    finally:
+        with _login_lock:
+            _login_checking.discard(tool.name)
+    with _login_lock:
+        _login_cache[tool.name] = (time.monotonic(), value)
+
+
+def login_state(tool: tools.Tool, running: bool) -> tuple[bool | None, bool]:
+    """(last known login state, whether a check is still pending)."""
+    with _login_lock:
+        cached = _login_cache.get(tool.name)
+        stale = cached is None or time.monotonic() - cached[0] >= (2.0 if running else LOGIN_TTL)
+        if stale and tool.name not in _login_checking:
+            _login_checking.add(tool.name)
+            threading.Thread(target=_check_login, args=(tool,), daemon=True).start()
+        return (cached[1] if cached else None), cached is None
+
+
+# A harness's status comes from its own files (Hermes's takes two CLI calls,
+# about a second), so it is cached until one of those files changes.
+_status_cache: dict[str, tuple[Any, Any]] = {}
+
+
+def _fingerprint(tool: tools.Tool) -> tuple[Any, ...]:
+    marks = []
+    for _, path in tool.files():
+        try:
+            info = path.stat()
+            marks.append((str(path), info.st_mtime_ns, info.st_size))
+        except OSError:
+            marks.append((str(path), None, None))
+    return (tuple(marks), repr(tool.spec))
+
+
+def cached_status(tool: tools.Tool) -> Any:
+    key = _fingerprint(tool)
+    hit = _status_cache.get(tool.name)
+    if hit and hit[0] == key:
+        return hit[1]
+    status = tool.status()
+    _status_cache[tool.name] = (key, status)
+    return status
+
+
+def build_state(catalog: Catalog, logins: dict[str, Any] | None = None) -> dict[str, Any]:
     """Everything the page draws. Contains no secrets."""
+    logins = {} if logins is None else logins
+    # A login that just finished: forget it and re-check that harness's status.
+    for name in [n for n, process in logins.items() if process.poll() is not None]:
+        del logins[name]
+        _login_cache.pop(name, None)
+    store = keystore.describe()
     providers = []
     for name, spec in catalog.providers.items():
         credential = spec.get("credential")
@@ -77,6 +143,7 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
                 "has_key": has_key,
                 "key_source": display(key_source),
                 "key_tried": key_tried,
+                "key_saved": key_source == store,
             }
         )
 
@@ -111,10 +178,21 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
             "provider": None,
             "detail": "",
             "error": None,
+            "login": None,
         }
+        argv = tool.login_argv() if binary is not None else None
+        if argv is not None:
+            running = name in logins and logins[name].poll() is None
+            logged_in, checking = login_state(tool, running)
+            entry["login"] = {
+                "command": shlex.join([Path(argv[0]).name, *argv[1:]]),
+                "logged_in": logged_in,
+                "checking": checking,
+                "running": running,
+            }
         if binary is not None:
             try:
-                status = tool.status()
+                status = cached_status(tool)
                 entry["provider"] = status.provider
                 entry["detail"] = display(status.detail)
             except HBridgeError as error:
@@ -125,6 +203,7 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
         "catalog": [display(source) for source in catalog.sources],
         "catalog_missing": [display(source) for source in catalog.missing],
         "home": user_home(),
+        "keystore": store,
         "sandbox": str(Path.home()) if str(Path.home()) != user_home() else None,
         "providers": providers,
         "tools": harnesses,
@@ -139,6 +218,7 @@ class UIServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(24)
         self.catalog_path = catalog_path
         self.lock = threading.Lock()
+        self.logins: dict[str, subprocess.Popen[bytes]] = {}
 
     @property
     def url(self) -> str:
@@ -196,44 +276,115 @@ class Handler(BaseHTTPRequestHandler):
             if not self._guard():
                 return
             try:
-                self._json(HTTPStatus.OK, build_state(self.server.catalog()))
+                self._json(HTTPStatus.OK, build_state(self.server.catalog(), self.server.logins))
             except HBridgeError as error:
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(error)})
         else:
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
+    def _body(self) -> dict[str, Any] | None:
+        if self.headers.get_content_type() != "application/json":
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "expected JSON"})
+            return None
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > MAX_BODY:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad request body"})
+            return None
+        try:
+            request = json.loads(self.rfile.read(length))
+        except ValueError:
+            request = None
+        if not isinstance(request, dict):
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "expected a JSON object"})
+            return None
+        return request
+
     def do_POST(self) -> None:  # noqa: N802
-        path = urlsplit(self.path).path
-        if path != "/api/use":
+        routes = {
+            "/api/use": self._use,
+            "/api/key": self._key_set,
+            "/api/key/remove": self._key_remove,
+            "/api/login": self._login,
+        }
+        handler = routes.get(urlsplit(self.path).path)
+        if handler is None:
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         if not self._guard():
             return
-        if self.headers.get_content_type() != "application/json":
-            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "expected JSON"})
-            return
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > MAX_BODY:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad request body"})
-            return
-        try:
-            request = json.loads(self.rfile.read(length))
-            tool_name, provider_name = str(request["tool"]), str(request["provider"])
-        except (ValueError, KeyError, TypeError):
-            self._json(HTTPStatus.BAD_REQUEST, {"error": "expected {tool, provider}"})
+        request = self._body()
+        if request is None:
             return
         with self.server.lock:
             try:
                 catalog = self.server.catalog()
-                tool = tools.get(catalog, tool_name)
-                if tools.which(tool.spec.get("binary") or tool.name, dict(os.environ)) is None:
-                    raise HBridgeError(f"{tool.spec.get('label') or tool.name} is not installed")
-                message = tool.set(tool.resolve(provider_name))
-                state = build_state(catalog)
+                message = handler(catalog, request)
+                state = build_state(catalog, self.server.logins)
             except HBridgeError as error:
                 self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(error)})
                 return
+            except (KeyError, TypeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "missing or malformed fields"})
+                return
         self._json(HTTPStatus.OK, {"message": message, "state": state})
+
+    def _installed(self, catalog: Catalog, name: str) -> tools.Tool:
+        tool = tools.get(catalog, str(name))
+        if tools.which(tool.spec.get("binary") or tool.name, dict(os.environ)) is None:
+            raise HBridgeError(f"{tool.spec.get('label') or tool.name} is not installed")
+        return tool
+
+    def _use(self, catalog: Catalog, request: dict[str, Any]) -> str:
+        tool = self._installed(catalog, request["tool"])
+        return tool.set(tool.resolve(str(request["provider"])))
+
+    def _credential(self, catalog: Catalog, request: dict[str, Any]) -> str:
+        name = str(request["credential"])
+        if name not in catalog.credentials:
+            raise HBridgeError(f"unknown credential '{name}'")
+        return name
+
+    def _key_set(self, catalog: Catalog, request: dict[str, Any]) -> str:
+        name = self._credential(catalog, request)
+        value = request["key"]
+        if not isinstance(value, str):
+            raise HBridgeError("the key must be text")
+        return f"saved in {keystore.put(name, value)}"
+
+    def _key_remove(self, catalog: Catalog, request: dict[str, Any]) -> str:
+        name = self._credential(catalog, request)
+        return "removed" if keystore.remove(name) else "nothing saved in hbridge"
+
+    def _login(self, catalog: Catalog, request: dict[str, Any]) -> str:
+        """Start the harness's own login in the background; it opens the browser."""
+        tool = self._installed(catalog, request["tool"])
+        argv = tool.login_argv()
+        if argv is None:
+            raise HBridgeError(f"{tool.spec.get('label') or tool.name} has no login command")
+        running = self.server.logins.get(tool.name)
+        if running is not None and running.poll() is None:
+            return "login already in progress"
+        log = tempfile.TemporaryFile()
+        process = subprocess.Popen(
+            argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self.server.logins[tool.name] = process
+        _login_cache.pop(tool.name, None)
+        try:
+            code = process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            code = None
+        log.seek(0)
+        output = log.read(64 * 1024).decode("utf-8", "replace")
+        command = shlex.join([Path(argv[0]).name, *argv[1:]])
+        if code not in (None, 0):
+            tail = " ".join(output.strip().splitlines()[-2:])[:300]
+            raise HBridgeError(
+                f"`{command}` needs a terminal here: run it yourself" + (f" ({tail})" if tail else "")
+            )
+        urls = re.findall(r"https://[^\s'\"<>]+", output)
+        return urls[0] if urls else ""
 
 
 def serve(port: int = 0, catalog_path: Path | None = None, open_browser: bool = True) -> None:
