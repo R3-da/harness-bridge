@@ -27,8 +27,7 @@ uses [Semantic Versioning](https://semver.org/).
 
 - **Rewritten in Rust**: one native binary with no runtime dependencies.
   Same commands, catalog, shims and routing page; wrapped launches start
-  about twice as fast. The Python implementation is kept at the
-  `python-final` tag.
+  about twice as fast. The Python implementation is the `v0.1.0` tag.
 - Provider cards in the routing page grow with their outlet instead of
   overflowing it, and the snackbar shows above the cards.
 
@@ -46,5 +45,5 @@ uses [Semantic Versioning](https://semver.org/).
   the `hbridge ui` routing page; Nix package and home-manager module.
 
 [Unreleased]: https://github.com/R3-da/harness-bridge/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/R3-da/harness-bridge/compare/python-final...v0.2.0
-[0.1.0]: https://github.com/R3-da/harness-bridge/tree/python-final
+[0.2.0]: https://github.com/R3-da/harness-bridge/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/R3-da/harness-bridge/releases/tag/v0.1.0
