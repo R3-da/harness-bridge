@@ -1,0 +1,166 @@
+name: Release
+
+# Builds the downloads for a tag and attaches them to its GitHub release
+# (creating the release as an alpha pre-release if it doesn't exist yet).
+# Run it by hand with a tag to (re)build an existing release's downloads.
+#
+# Unlike CI, these builds use the runners' own toolchains instead of the Nix
+# dev shell: a binary built with Nix links against /nix/store and wouldn't run
+# on a machine without the same store paths.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build, e.g. v0.2.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  RUST_TOOLCHAIN: "1.99.0"
+  TAURI_CLI: "2.12.4"
+
+jobs:
+  cli:
+    name: hbridge (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86_64-linux, os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
+          - { name: aarch64-linux, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
+          - { name: universal-macos, os: macos-latest, targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.targets }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: build
+        working-directory: rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          IFS=, read -ra targets <<< "${{ matrix.targets }}"
+          for t in "${targets[@]}"; do cargo build --release --locked -p hbridge --target "$t"; done
+          mkdir -p ../out/bin
+          if [ "${#targets[@]}" -gt 1 ]; then
+            lipo -create -output ../out/bin/hbridge $(printf 'target/%s/release/hbridge ' "${targets[@]}")
+          else
+            cp "target/${targets[0]}/release/hbridge" ../out/bin/hbridge
+          fi
+          file ../out/bin/hbridge
+          ../out/bin/hbridge --version
+      - name: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="hbridge-$TAG-${{ matrix.name }}"
+          mkdir -p "dist/$name"
+          cp out/bin/hbridge LICENSE README.md CHANGELOG.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.name }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  desktop:
+    name: desktop app (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 so the packages run on older glibc too.
+          - { name: x86_64-linux, os: ubuntu-22.04, bundles: "deb,rpm,appimage" }
+          - { name: aarch64-linux, os: ubuntu-22.04-arm, bundles: "deb,rpm,appimage" }
+          - name: universal-macos
+            os: macos-latest
+            bundles: "app,dmg"
+            targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+            flags: "--target universal-apple-darwin"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.targets }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev patchelf file
+      - name: tauri build
+        working-directory: rust/desktop
+        env:
+          CI: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        # Not notarized: ad-hoc signed so it runs on Apple silicon at all.
+        run: >
+          npx --yes @tauri-apps/cli@${{ env.TAURI_CLI }} build --ci
+          --bundles ${{ matrix.bundles }} ${{ matrix.flags }}
+          --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'
+      - name: collect
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find rust/target -path '*/release/bundle/*' -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \) \
+            -exec cp {} dist/ \;
+          ls -la dist
+          test -n "$(ls dist)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: attach to the release
+    needs: [cli, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: checksums
+        working-directory: dist
+        run: sha256sum * | tee SHA256SUMS
+      - name: create the release if needed
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
+          version="${TAG#v}"
+          {
+            echo '> [!WARNING]'
+            echo '> **Alpha release.** harness-bridge works day to day, but commands, the catalog format and the files it writes can still change between releases. Please report problems in [issues](https://github.com/${{ github.repository }}/issues).'
+            echo
+            awk -v v="$version" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} /^\[/ {f=0} f' CHANGELOG.md \
+              | sed 's/^### /## /'
+            echo '## Downloads'
+            echo
+            echo 'See [Install](https://github.com/${{ github.repository }}#install) in the README.'
+          } > notes.md
+          gh release create "$TAG" --verify-tag --prerelease --title "$TAG (alpha)" --notes-file notes.md
+      - name: upload
+        run: gh release upload "$TAG" dist/* --clobber
