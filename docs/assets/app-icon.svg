@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Harness Bridge app icon">
+  <!-- macOS app icon grid: an 824px rounded-square tile, 100px margins. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ecebe8"/>
+    </linearGradient>
+    <linearGradient id="link" x1="18" y1="27" x2="46" y2="37" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c96442"/>
+      <stop offset="0.5" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <g transform="translate(204.8 204.8) scale(9.6)">
+    <rect x="7" y="8" width="11" height="48" rx="5.5" fill="#c96442"/>
+    <rect x="46" y="8" width="11" height="48" rx="5.5" fill="#7c3aed"/>
+    <path d="M18 27.5 C 32 27.5, 32 36.5, 46 36.5" fill="none" stroke="url(#link)" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="18" cy="27.5" r="4.2" fill="#ffffff" stroke="#c96442" stroke-width="2.6"/>
+    <circle cx="46" cy="36.5" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.6"/>
+  </g>
+</svg>
