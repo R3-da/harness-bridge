@@ -1,1 +1,1088 @@
-// placeholder
+//! One adapter per harness: where its config lives, how to switch it, how to
+//! launch it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+
+use crate::catalog::Catalog;
+use crate::credentials;
+use crate::files::{
+    atomic_write, codex_lines, get_top_level, jsonc_has_comments, parse_toml, read_json,
+    remove_top_level, set_top_level, to_json_indent, toml_table, toml_value, value_text, write_json,
+    Object,
+};
+use crate::util::{
+    expand, home_dir, path_str, process_env, run, shell_join, shell_quote, shell_split, url_quote,
+    which, which_any, is_shim, Env,
+};
+use crate::{bail, Error, Result};
+
+pub const NOT_CONFIGURED: &str = "not configured";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Claude,
+    Codex,
+    OpenCode,
+    Kilo,
+    Pi,
+    Hermes,
+    Copilot,
+}
+
+/// Every adapter, in display order.
+pub const ADAPTERS: [(&str, Kind); 7] = [
+    ("claude", Kind::Claude),
+    ("codex", Kind::Codex),
+    ("opencode", Kind::OpenCode),
+    ("kilo", Kind::Kilo),
+    ("pi", Kind::Pi),
+    ("hermes", Kind::Hermes),
+    ("copilot", Kind::Copilot),
+];
+
+pub const TOOL_ALIASES: [(&str, &str); 10] = [
+    ("cc", "claude"),
+    ("claude-code", "claude"),
+    ("cx", "codex"),
+    ("oc", "opencode"),
+    ("k", "kilo"),
+    ("kilocode", "kilo"),
+    ("h", "hermes"),
+    ("cp", "copilot"),
+    ("gh-copilot", "copilot"),
+    ("github-copilot", "copilot"),
+];
+
+pub fn canonical_name(name: &str) -> &str {
+    TOOL_ALIASES.iter().find(|(alias, _)| *alias == name).map(|(_, n)| *n).unwrap_or(name)
+}
+
+pub fn is_adapter(name: &str) -> bool {
+    ADAPTERS.iter().any(|(n, _)| *n == name)
+}
+
+pub fn get<'a>(catalog: &'a Catalog, name: &str) -> Result<Tool<'a>> {
+    let name = canonical_name(name);
+    let Some((name, kind)) = ADAPTERS.iter().find(|(n, _)| *n == name).copied() else {
+        let mut known: Vec<&str> = ADAPTERS.iter().map(|(n, _)| *n).collect();
+        known.sort();
+        bail!("unknown tool '{name}' (supported: {})", known.join(", "));
+    };
+    let spec = catalog.tool(name)?;
+    Ok(Tool { kind, name, catalog, spec })
+}
+
+pub fn configured(catalog: &Catalog) -> Vec<&'static str> {
+    ADAPTERS.iter().map(|(n, _)| *n).filter(|n| catalog.tools().contains_key(*n)).collect()
+}
+
+/// How config files should invoke hbridge (for `hbridge key ...`).
+pub fn self_command(catalog: &Catalog) -> Vec<String> {
+    match catalog.settings().get("self") {
+        Some(Value::String(s)) if !s.is_empty() => return shell_split(s),
+        Some(Value::Array(items)) if !items.is_empty() => {
+            return items.iter().map(value_text).collect();
+        }
+        _ => {}
+    }
+    if let Some(found) = which_any("hbridge") {
+        if !is_shim(Path::new(&found)) {
+            let path = PathBuf::from(&found);
+            let absolute = if path.is_absolute() { path } else { std::env::current_dir().unwrap_or_default().join(path) };
+            return vec![path_str(&absolute)];
+        }
+    }
+    let exe = std::env::current_exe().map(|p| path_str(&p)).unwrap_or_else(|_| "hbridge".into());
+    vec![exe]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// Catalog provider key, or `None` when unrecognised.
+    pub provider: Option<String>,
+    /// Model or raw value, for display.
+    pub detail: String,
+}
+
+impl Status {
+    fn new(provider: Option<&str>, detail: impl Into<String>) -> Status {
+        Status { provider: provider.map(String::from), detail: detail.into() }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Launch {
+    pub argv: Vec<String>,
+    pub env: Env,
+}
+
+const CLAUDE_BASE_KEYS: [&str; 10] = [
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
+];
+
+// Codex: a provider's `models` list becomes a Codex model catalog file, which
+// `model_catalog_json` in config.toml points at. The ChatGPT desktop app's
+// model picker shows that catalog instead of OpenAI's own models, which
+// another provider cannot serve. Only files named like this are hbridge's.
+const CATALOG_KEY: &str = "model_catalog_json";
+const CATALOG_PREFIX: &str = "hbridge-models-";
+
+fn xdg(name: &str, fallback: &str) -> PathBuf {
+    let value = std::env::var(name).ok().filter(|v| !v.is_empty());
+    expand(value.unwrap_or_else(|| fallback.to_string()))
+}
+
+fn env_dir(name: &str, fallback: &str) -> PathBuf {
+    xdg(name, fallback)
+}
+
+fn str_of<'a>(map: &'a Object, key: &str) -> Option<&'a str> {
+    map.get(key).and_then(Value::as_str)
+}
+
+fn strings(value: Option<&Value>) -> Vec<String> {
+    value.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default()
+}
+
+fn object(value: Option<&Value>) -> Object {
+    value.and_then(Value::as_object).cloned().unwrap_or_default()
+}
+
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+    }
+}
+
+pub struct Tool<'a> {
+    pub kind: Kind,
+    pub name: &'static str,
+    pub catalog: &'a Catalog,
+    pub spec: &'a Object,
+}
+
+impl<'a> Tool<'a> {
+    pub fn label(&self) -> String {
+        str_of(self.spec, "label").unwrap_or(self.name).to_string()
+    }
+
+    pub fn binary_name(&self) -> String {
+        str_of(self.spec, "binary").filter(|b| !b.is_empty()).unwrap_or(self.name).to_string()
+    }
+
+    // -- subscription login -------------------------------------------------
+
+    /// The harness's own subscription login command, if it has one.
+    pub fn login_argv(&self) -> Option<Vec<String>> {
+        let args = strings(self.spec.get("login"));
+        if args.is_empty() {
+            return None;
+        }
+        let binary = which(&self.binary_name(), &process_env())?;
+        Some(std::iter::once(binary).chain(args).collect())
+    }
+
+    /// True/False from the harness's login status command; None if unknown.
+    pub fn logged_in(&self) -> Option<bool> {
+        let args = strings(self.spec.get("login_status"));
+        if args.is_empty() {
+            return None;
+        }
+        let binary = which(&self.binary_name(), &process_env())?;
+        let argv: Vec<String> = std::iter::once(binary).chain(args).collect();
+        let output = run(&argv, None, None, Some(Duration::from_secs(15)))?;
+        let text = format!("{}{}", output.stdout, output.stderr);
+        let text = text.trim();
+        if text.starts_with('{') {
+            if let Ok(Value::Object(data)) = serde_json::from_str::<Value>(text) {
+                return Some(truthy(data.get("loggedIn")));
+            }
+        }
+        Some(output.success() && !text.to_lowercase().contains("not logged in"))
+    }
+
+    // -- configuration ------------------------------------------------------
+
+    pub fn default_config(&self) -> PathBuf {
+        match self.kind {
+            Kind::Claude => env_dir("CLAUDE_CONFIG_DIR", "~/.claude").join("settings.json"),
+            Kind::Codex => env_dir("CODEX_HOME", "~/.codex").join("config.toml"),
+            Kind::OpenCode | Kind::Kilo => {
+                let directory = xdg("XDG_CONFIG_HOME", "~/.config").join(self.name);
+                let names = self.config_names();
+                names
+                    .iter()
+                    .map(|n| directory.join(n))
+                    .find(|p| p.exists())
+                    .unwrap_or_else(|| directory.join(names[0]))
+            }
+            Kind::Pi => env_dir("PI_CODING_AGENT_DIR", "~/.pi/agent").join("settings.json"),
+            Kind::Hermes => env_dir("HERMES_HOME", "~/.hermes").join("config.yaml"),
+            Kind::Copilot => self.copilot_home().join("settings.json"),
+        }
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        match str_of(self.spec, "config").filter(|c| !c.is_empty()) {
+            Some(configured) => expand(configured),
+            None => self.default_config(),
+        }
+    }
+
+    /// The files this harness reads or hbridge writes, for display.
+    pub fn files(&self) -> Vec<(&'static str, PathBuf)> {
+        let mut files = vec![("config", self.config_path())];
+        match self.kind {
+            Kind::OpenCode | Kind::Kilo => files.push(("model state", self.state_path())),
+            Kind::Copilot => files.push(("BYOK providers", self.providers_path())),
+            _ => {}
+        }
+        files
+    }
+
+    pub fn provider_spec(&self, provider: &str) -> Result<&'a Object> {
+        self.catalog
+            .tool_providers(self.name)?
+            .get(provider)
+            .and_then(Value::as_object)
+            .ok_or_else(|| Error(format!("{}: unknown provider '{provider}'", self.name)))
+    }
+
+    pub fn resolve(&self, name: &str) -> Result<String> {
+        self.catalog.resolve_provider(self.name, name)
+    }
+
+    pub fn binary(&self, env: &Env) -> Result<String> {
+        let binary = self.binary_name();
+        which(&binary, env).ok_or_else(|| Error(format!("{}: '{binary}' not found on PATH", self.name)))
+    }
+
+    pub fn credential_command(&self, provider: &str) -> Option<Vec<String>> {
+        let credential = self.catalog.credential_for(self.name, provider)?;
+        let mut command = self_command(self.catalog);
+        command.push("key".into());
+        command.push(credential);
+        Some(command)
+    }
+
+    fn key(&self, provider: &str, env: &Env) -> Result<Option<String>> {
+        match self.catalog.credential_for(self.name, provider) {
+            Some(credential) => credentials::require(self.catalog, &credential, env).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn match_status(&self, field: &str, value: &Value, detail: String) -> Result<Status> {
+        for (name, spec) in self.catalog.tool_providers(self.name)? {
+            if spec.get(field) == Some(value) {
+                return Ok(Status { provider: Some(name.clone()), detail });
+            }
+        }
+        Ok(Status { provider: None, detail })
+    }
+
+    // -- operations ---------------------------------------------------------
+
+    /// Persistently select a provider; returns a one-line summary.
+    pub fn set(&self, provider: &str) -> Result<String> {
+        match self.kind {
+            Kind::Claude => self.claude_set(provider),
+            Kind::Codex => self.codex_set(provider),
+            Kind::OpenCode | Kind::Kilo => self.opencode_set(provider),
+            Kind::Pi => self.pi_set(provider),
+            Kind::Hermes => self.hermes_set(provider),
+            Kind::Copilot => self.copilot_set(provider),
+        }
+    }
+
+    pub fn status(&self) -> Result<Status> {
+        match self.kind {
+            Kind::Claude => self.claude_status(),
+            Kind::Codex => self.codex_status(),
+            Kind::OpenCode | Kind::Kilo => self.opencode_status(),
+            Kind::Pi => self.pi_status(),
+            Kind::Hermes => self.hermes_status(),
+            Kind::Copilot => self.copilot_status(),
+        }
+    }
+
+    /// Extra CLI arguments for a one-shot launch with `provider`.
+    fn launch_args(&self, provider: &str, env: &mut Env) -> Result<Vec<String>> {
+        match self.kind {
+            Kind::Claude => {
+                for (key, value) in object(self.provider_spec(provider)?.get("env")) {
+                    env.insert(key, value_text(&value));
+                }
+                self.claude_token(provider, env, true)?;
+                Ok(Vec::new())
+            }
+            Kind::Codex => self.codex_launch_args(provider),
+            Kind::OpenCode => self.opencode_launch_args(provider, env),
+            Kind::Kilo => Ok(vec!["-m".into(), self.models(provider)?.0]),
+            Kind::Pi => {
+                let (target, model) = self.ids(provider)?;
+                // --models is required: --api-key needs an explicit model scope.
+                let mut args = vec!["--provider".into(), target.clone(), "--models".into(), format!("{target}/{model}"), "--model".into(), model];
+                if truthy(self.provider_spec(provider)?.get("api_key_flag")) {
+                    if let Some(key) = self.key(provider, env)? {
+                        args.push("--api-key".into());
+                        args.push(key);
+                    }
+                }
+                Ok(args)
+            }
+            Kind::Hermes => {
+                let (target, model) = self.ids(provider)?;
+                Ok(vec!["--provider".into(), target, "-m".into(), model])
+            }
+            Kind::Copilot => self.copilot_launch_args(provider, env),
+        }
+    }
+
+    /// Build the argv/env to exec. `provider = None` keeps the configured one.
+    pub fn launch(&self, provider: Option<&str>, args: &[String], env: Option<Env>) -> Result<Launch> {
+        let mut env = env.unwrap_or_else(process_env);
+        if self.kind == Kind::Claude {
+            // A stray exported override would silently beat settings.json.
+            for key in self.claude_managed_keys()? {
+                env.remove(&key);
+            }
+        }
+        for key in strings(self.spec.get("unset_env")) {
+            env.remove(&key);
+        }
+        let Some(provider) = provider else {
+            let current = self.status()?.provider;
+            if let Some(current) = &current {
+                for key in strings(self.provider_spec(current)?.get("unset_env")) {
+                    env.remove(&key);
+                }
+            }
+            // Export every key this tool can use, so switching models inside
+            // the session (where the tool supports it) also works.
+            for (name, spec) in self.catalog.tool_providers(self.name)? {
+                if let Some(spec) = spec.as_object() {
+                    self.export_keys(name, spec, &mut env, false)?;
+                }
+            }
+            if self.kind == Kind::Claude {
+                if let Some(current) = &current {
+                    // settings.json already carries the base URL and models; add the token.
+                    self.claude_token(current, &mut env, false)?;
+                }
+            }
+            let mut argv = vec![self.binary(&env)?];
+            argv.extend(args.iter().cloned());
+            return Ok(Launch { argv, env });
+        };
+        let spec = self.provider_spec(provider)?;
+        for key in strings(spec.get("unset_env")) {
+            env.remove(&key);
+        }
+        self.export_keys(provider, spec, &mut env, true)?;
+        let extra = self.launch_args(provider, &mut env)?;
+        let mut argv = vec![self.binary(&env)?];
+        argv.extend(extra);
+        argv.extend(args.iter().cloned());
+        Ok(Launch { argv, env })
+    }
+
+    fn export_keys(&self, provider: &str, spec: &Object, env: &mut Env, required: bool) -> Result<()> {
+        let names = strings(spec.get("key_env"));
+        let Some(credential) = self.catalog.credential_for(self.name, provider) else { return Ok(()) };
+        if names.is_empty() && !required {
+            return Ok(());
+        }
+        let key = if required {
+            credentials::require(self.catalog, &credential, env)?
+        } else {
+            match credentials::resolve(self.catalog, &credential, env)?.0 {
+                Some(key) => key,
+                None => return Ok(()),
+            }
+        };
+        for name in names {
+            env.insert(name, key.clone());
+        }
+        Ok(())
+    }
+
+    // -- Claude Code ----------------------------------------------------------
+
+    fn claude_token_env(&self) -> String {
+        str_of(self.spec, "token_env").filter(|t| !t.is_empty()).unwrap_or("ANTHROPIC_AUTH_TOKEN").to_string()
+    }
+
+    fn claude_managed_keys(&self) -> Result<Vec<String>> {
+        let mut keys: Vec<String> = CLAUDE_BASE_KEYS.iter().map(|k| k.to_string()).collect();
+        for spec in self.catalog.tool_providers(self.name)?.values() {
+            keys.extend(object(spec.get("env")).keys().cloned());
+        }
+        keys.push(self.claude_token_env());
+        keys.sort();
+        keys.dedup();
+        Ok(keys)
+    }
+
+    fn claude_set(&self, provider: &str) -> Result<String> {
+        let path = self.config_path();
+        let mut settings = read_json(&path, false)?;
+        let managed = self.claude_managed_keys()?;
+        let mut env: Object = object(settings.get("env"))
+            .into_iter()
+            .filter(|(k, _)| !managed.contains(k))
+            .collect();
+        for (key, value) in object(self.provider_spec(provider)?.get("env")) {
+            env.insert(key, Value::String(value_text(&value)));
+        }
+        if env.is_empty() {
+            settings.shift_remove("env");
+        } else {
+            settings.insert("env".into(), Value::Object(env));
+        }
+        // Surfaces that launch their own Claude binary (the VS Code extension,
+        // desktop apps) never see the shell wrapper's token; apiKeyHelper
+        // hands them the same key. Only the command is stored, never the key.
+        let helper_is_ours = str_of(&settings, "apiKeyHelper").is_some_and(|h| h.contains("hbridge"));
+        if let Some(command) = self.credential_command(provider) {
+            settings.insert("apiKeyHelper".into(), Value::String(shell_join(&command)));
+        } else if helper_is_ours {
+            settings.shift_remove("apiKeyHelper");
+        }
+        write_json(&path, &settings)?;
+        Ok(format!("claude: {provider} ({})", path.display()))
+    }
+
+    fn claude_status(&self) -> Result<Status> {
+        let env = object(read_json(&self.config_path(), false)?.get("env"));
+        let text = |key: &str| env.get(key).map(value_text).unwrap_or_default();
+        let base_url = text("ANTHROPIC_BASE_URL");
+        let mut model = text("ANTHROPIC_DEFAULT_SONNET_MODEL");
+        if model.is_empty() {
+            model = text("ANTHROPIC_MODEL");
+        }
+        for (name, spec) in self.catalog.tool_providers(self.name)? {
+            let wanted = object(spec.get("env")).get("ANTHROPIC_BASE_URL").map(value_text).unwrap_or_default();
+            if wanted == base_url {
+                let detail = if model.is_empty() { "default models".to_string() } else { model };
+                return Ok(Status::new(Some(name), detail));
+            }
+        }
+        Ok(Status::new(None, format!("base URL {base_url}")))
+    }
+
+    fn claude_token(&self, provider: &str, env: &mut Env, required: bool) -> Result<()> {
+        let Some(credential) = self.catalog.credential_for(self.name, provider) else { return Ok(()) };
+        let key = if required {
+            credentials::require(self.catalog, &credential, env)?
+        } else {
+            match credentials::resolve(self.catalog, &credential, env)?.0 {
+                Some(key) => key,
+                None => return Ok(()),
+            }
+        };
+        env.insert(self.claude_token_env(), key);
+        Ok(())
+    }
+
+    // -- Codex ----------------------------------------------------------------
+
+    fn codex_provider_table(&self, provider: &str) -> Result<(String, Option<Object>)> {
+        let spec = self.provider_spec(provider)?;
+        let (Some(model_provider), Some(_)) = (str_of(spec, "model_provider"), str_of(spec, "model")) else {
+            bail!("codex: provider '{provider}' needs model and model_provider");
+        };
+        let table = object(spec.get("provider_table"));
+        if table.is_empty() {
+            return Ok((model_provider.to_string(), None));
+        }
+        let mut table = table;
+        if let Some(command) = self.credential_command(provider) {
+            if !table.contains_key("auth") && !table.contains_key("env_key") {
+                table.insert("auth".into(), json!({"command": command[0], "args": command[1..]}));
+            }
+        }
+        Ok((model_provider.to_string(), Some(table)))
+    }
+
+    /// The model catalog shipped with the installed Codex, or None.
+    fn codex_bundled_catalog(&self) -> Option<Vec<Value>> {
+        let binary = which(&self.binary_name(), &process_env())?;
+        let argv = vec![binary, "debug".into(), "models".into(), "--bundled".into()];
+        let output = run(&argv, None, None, Some(Duration::from_secs(30)))?;
+        let data: Value = serde_json::from_str(&output.stdout).ok()?;
+        let models = data.get("models")?.as_array()?.clone();
+        (!models.is_empty()).then_some(models)
+    }
+
+    /// Catalog entries for the provider's `models`, shaped like the bundled
+    /// ones: each entry copies a bundled one (`model_template`, default: the
+    /// last model the picker lists) with its identity replaced, so it keeps
+    /// working when Codex changes its required fields.
+    fn codex_catalog_entries(&self, provider: &str, bundled: &[Value]) -> Result<Vec<Value>> {
+        let spec = self.provider_spec(provider)?;
+        let mut named: Vec<(String, String)> = Vec::new();
+        for item in spec.get("models").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let (slug, name) = match &item {
+                Value::String(s) => (s.clone(), s.clone()),
+                Value::Object(o) => {
+                    let slug = str_of(o, "slug").unwrap_or("").to_string();
+                    let name = str_of(o, "name").map(String::from).unwrap_or_else(|| slug.clone());
+                    (slug, name)
+                }
+                _ => continue,
+            };
+            if !named.iter().any(|(s, _)| *s == slug) {
+                named.push((slug, name));
+            }
+        }
+        let default = str_of(spec, "model").unwrap_or("").to_string();
+        let default_name = named.iter().find(|(s, _)| *s == default).map(|(_, n)| n.clone()).unwrap_or_else(|| default.clone());
+        let mut wanted = vec![(default.clone(), default_name)];
+        wanted.extend(named.into_iter().filter(|(s, _)| *s != default));
+        let template = str_of(spec, "model_template")
+            .and_then(|t| bundled.iter().find(|m| m.get("slug").and_then(Value::as_str) == Some(t)))
+            .or_else(|| bundled.iter().rev().find(|m| m.get("visibility").and_then(Value::as_str) == Some("list")))
+            .unwrap_or_else(|| bundled.last().expect("bundled catalog is never empty"));
+        let label = str_of(self.catalog.provider(provider), "label").unwrap_or(provider).to_string();
+        let reset: [(&str, Value); 5] = [
+            ("upgrade", Value::Null),
+            ("availability_nux", Value::Null),
+            ("service_tiers", json!([])),
+            ("additional_speed_tiers", json!([])),
+            ("default_service_tier", Value::Null),
+        ];
+        let mut entries = Vec::new();
+        for (priority, (slug, name)) in wanted.into_iter().enumerate() {
+            let mut entry = template.as_object().cloned().unwrap_or_default();
+            for (key, value) in &reset {
+                if entry.contains_key(*key) {
+                    entry.insert(key.to_string(), value.clone());
+                }
+            }
+            entry.insert("slug".into(), Value::String(slug));
+            entry.insert("display_name".into(), Value::String(name));
+            entry.insert("description".into(), Value::String(format!("via {label}")));
+            entry.insert("priority".into(), Value::from(priority + 1));
+            entry.insert("visibility".into(), Value::String("list".into()));
+            entries.push(Value::Object(entry));
+        }
+        Ok(entries)
+    }
+
+    /// Write a catalog file; return its path as config.toml should name it.
+    fn codex_write_catalog(&self, provider: &str, models: Vec<Value>) -> Result<String> {
+        let parent = self.config_path().parent().map(Path::to_path_buf).unwrap_or_default();
+        let path = parent.join(format!("{CATALOG_PREFIX}{provider}.json"));
+        atomic_write(&path, &(to_json_indent(&json!({"models": models}), 1) + "\n"))?;
+        let home = expand("~");
+        Ok(match path.strip_prefix(&home) {
+            Ok(relative) => format!("~/{}", relative.display()), // the same on every machine
+            Err(_) => path_str(&path),
+        })
+    }
+
+    fn is_hbridge_catalog(value: Option<&str>) -> bool {
+        value
+            .filter(|v| !v.is_empty())
+            .and_then(|v| Path::new(v).file_name().map(|n| n.to_string_lossy().starts_with(CATALOG_PREFIX)))
+            .unwrap_or(false)
+    }
+
+    fn codex_set(&self, provider: &str) -> Result<String> {
+        let path = self.config_path();
+        let spec = self.provider_spec(provider)?;
+        let (model_provider, table) = self.codex_provider_table(provider)?;
+        let model = str_of(spec, "model").unwrap_or("").to_string();
+        let mut lines = codex_lines(&path)?;
+        let mut values: Vec<(&str, String)> = vec![("model", model.clone()), ("model_provider", model_provider.clone())];
+        let mut note = String::new();
+        let mut catalog = None;
+        if truthy(spec.get("models")) {
+            match self.codex_bundled_catalog() {
+                Some(bundled) => {
+                    let entries = self.codex_catalog_entries(provider, &bundled)?;
+                    catalog = Some(self.codex_write_catalog(provider, entries)?);
+                }
+                None => note = "; model list not written (codex debug models failed)".into(),
+            }
+        }
+        if let Some(catalog) = catalog {
+            values.push((CATALOG_KEY, catalog));
+        } else if Self::is_hbridge_catalog(get_top_level(&lines, CATALOG_KEY).as_deref()) {
+            lines = remove_top_level(&lines, &[CATALOG_KEY]);
+        }
+        lines = set_top_level(&lines, &values);
+        let config = parse_toml(&lines, &path)?;
+        if let Some(table) = table {
+            let existing = object(config.get("model_providers"));
+            if !existing.contains_key(&model_provider) {
+                lines.push(toml_table(&format!("model_providers.{model_provider}"), &table)?);
+            }
+        }
+        parse_toml(&lines, &path)?;
+        atomic_write(&path, &lines.concat())?;
+        Ok(format!("codex: {provider} ({model} via {model_provider}, {}){note}", path.display()))
+    }
+
+    fn codex_status(&self) -> Result<Status> {
+        let path = self.config_path();
+        let config = parse_toml(&codex_lines(&path)?, &path)?;
+        let model_provider = config.get("model_provider").cloned().unwrap_or_else(|| json!("openai"));
+        let model = config.get("model").map(value_text).unwrap_or_else(|| "default model".into());
+        self.match_status("model_provider", &model_provider, model)
+    }
+
+    fn codex_launch_args(&self, provider: &str) -> Result<Vec<String>> {
+        // -c and -m are global flags: they must precede any subcommand.
+        let spec = self.provider_spec(provider)?;
+        let (model_provider, table) = self.codex_provider_table(provider)?;
+        let mut args = vec![
+            "-c".to_string(),
+            format!("model_provider={model_provider}"),
+            "-m".into(),
+            str_of(spec, "model").unwrap_or("").to_string(),
+        ];
+        let path = self.config_path();
+        let lines = codex_lines(&path)?;
+        let existing = object(parse_toml(&lines, &path)?.get("model_providers"));
+        if let Some(table) = table {
+            if !existing.contains_key(&model_provider) {
+                let inline = format!("model_providers.{model_provider}={}", toml_value(&Value::Object(table))?);
+                args.splice(0..0, ["-c".to_string(), inline]);
+            }
+        }
+        // Keep the picker in step with a one-shot provider: its own list, or
+        // the stock list when config.toml points at another provider's list.
+        let current = get_top_level(&lines, CATALOG_KEY);
+        let has_models = truthy(spec.get("models"));
+        if has_models || Self::is_hbridge_catalog(current.as_deref()) {
+            if let Some(bundled) = self.codex_bundled_catalog() {
+                let models = if has_models { self.codex_catalog_entries(provider, &bundled)? } else { bundled };
+                let catalog = self.codex_write_catalog(provider, models)?;
+                let flag = format!("{CATALOG_KEY}={}", toml_value(&Value::String(catalog))?);
+                args.splice(0..0, ["-c".to_string(), flag]);
+            }
+        }
+        Ok(args)
+    }
+
+    // -- OpenCode and Kilo (a fork of OpenCode): same config and state layout --
+
+    fn config_names(&self) -> &'static [&'static str] {
+        match self.kind {
+            Kind::Kilo => &["kilo.jsonc", "kilo.json"],
+            _ => &["opencode.jsonc", "opencode.json", "config.json"],
+        }
+    }
+
+    pub fn state_path(&self) -> PathBuf {
+        match str_of(self.spec, "state").filter(|s| !s.is_empty()) {
+            Some(configured) => expand(configured),
+            None => xdg("XDG_STATE_HOME", "~/.local/state").join(self.name).join("model.json"),
+        }
+    }
+
+    fn models(&self, provider: &str) -> Result<(String, String)> {
+        let spec = self.provider_spec(provider)?;
+        let Some(model) = str_of(spec, "model").filter(|m| m.contains('/')) else {
+            bail!("{}: provider '{provider}' needs model = \"<provider>/<model>\"", self.name);
+        };
+        let small = str_of(spec, "small_model").filter(|s| !s.is_empty()).unwrap_or(model);
+        Ok((model.to_string(), small.to_string()))
+    }
+
+    fn opencode_set(&self, provider: &str) -> Result<String> {
+        let path = self.config_path();
+        let (model, small_model) = self.models(provider)?;
+        let mut note = String::new();
+        if jsonc_has_comments(&path) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let backup = path.with_file_name(format!("{name}.bak"));
+            fs::copy(crate::util::realpath(&path), &backup)
+                .map_err(|e| Error(format!("cannot back up {}: {e}", path.display())))?;
+            note = format!("; comments were dropped, original kept at {}", backup.display());
+        }
+        let mut settings = read_json(&path, true)?;
+        settings.insert("model".into(), Value::String(model.clone()));
+        settings.insert("small_model".into(), Value::String(small_model));
+        write_json(&path, &settings)?;
+
+        // Kilo keeps the active model in its state file and prefers it over
+        // the config, so both move together; OpenCode gets its recent list.
+        let state_path = self.state_path();
+        let (provider_id, model_id) = model.split_once('/').map(|(p, m)| (p.to_string(), m.to_string())).unwrap_or_default();
+        let mut state = read_json(&state_path, false)?;
+        if self.kind == Kind::Kilo {
+            let mut models = object(state.get("model"));
+            models.insert("code".into(), json!({"providerID": provider_id, "modelID": model_id}));
+            state.insert("model".into(), Value::Object(models));
+        }
+        let recent: Vec<Value> = state
+            .get("recent")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| {
+                !(item.get("providerID").and_then(Value::as_str) == Some(&provider_id)
+                    && item.get("modelID").and_then(Value::as_str) == Some(&model_id))
+            })
+            .collect();
+        let mut new_recent = vec![json!({"providerID": provider_id, "modelID": model_id})];
+        new_recent.extend(recent.into_iter().take(9));
+        state.insert("recent".into(), Value::Array(new_recent));
+        let mut variants = object(state.get("variant"));
+        if !variants.contains_key(&model) {
+            variants.insert(model.clone(), json!("default"));
+        }
+        state.insert("variant".into(), Value::Object(variants));
+        write_json(&state_path, &state)?;
+
+        if self.kind == Kind::OpenCode {
+            let reloaded = self.reload_running(&process_env());
+            if reloaded > 0 {
+                let plural = if reloaded == 1 { "" } else { "s" };
+                note += &format!("; reloaded {reloaded} open folder{plural} in the running server");
+            }
+        }
+        Ok(format!("{}: {provider} ({model}, {}{note})", self.name, path.display()))
+    }
+
+    /// Make OpenCode 2.x's background service pick up the new model.
+    ///
+    /// The service loads config once per project folder and keeps it, so a
+    /// folder that stays open (an Orca workspace, say) would keep the old
+    /// model. Reload every folder it has loaded; never start a service.
+    pub fn reload_running(&self, env: &Env) -> usize {
+        let Ok(binary) = self.binary(env) else { return 0 };
+        let call = |args: &[&str]| -> Option<String> {
+            let argv: Vec<String> = std::iter::once(binary.clone()).chain(args.iter().map(|a| a.to_string())).collect();
+            run(&argv, None, Some(env), Some(Duration::from_secs(15))).filter(|o| o.success()).map(|o| o.stdout)
+        };
+        if !call(&["service", "status"]).unwrap_or_default().trim().starts_with("http") {
+            return 0;
+        }
+        let listing = call(&["api", "debug.location.list"]).unwrap_or_else(|| "[]".into());
+        let Ok(Value::Array(locations)) = serde_json::from_str::<Value>(&listing) else { return 0 };
+        let mut reloaded = 0;
+        for location in locations {
+            let Some(directory) = location.get("directory").and_then(Value::as_str) else { continue };
+            let query = format!("{}={}", url_quote("location[directory]"), url_quote(directory));
+            if call(&["api", "POST", &format!("/api/location/reload?{query}")]).is_some() {
+                reloaded += 1;
+            }
+        }
+        reloaded
+    }
+
+    fn opencode_state_model(&self) -> Result<String> {
+        if self.kind != Kind::Kilo {
+            return Ok(String::new());
+        }
+        let state = read_json(&self.state_path(), false)?;
+        let code = object(object(state.get("model")).get("code"));
+        match (str_of(&code, "providerID"), str_of(&code, "modelID")) {
+            (Some(p), Some(m)) if !p.is_empty() && !m.is_empty() => Ok(format!("{p}/{m}")),
+            _ => Ok(String::new()),
+        }
+    }
+
+    fn opencode_config_model(&self) -> Result<String> {
+        let settings = read_json(&self.config_path(), true)?;
+        Ok(match settings.get("model") {
+            // OpenCode 2.x writes {"providerID": ..., "model": ...}.
+            Some(Value::Object(m)) => match (str_of(m, "providerID"), str_of(m, "model")) {
+                (Some(p), Some(id)) if !p.is_empty() && !id.is_empty() => format!("{p}/{id}"),
+                _ => String::new(),
+            },
+            Some(Value::String(s)) => s.clone(),
+            _ => String::new(),
+        })
+    }
+
+    fn opencode_status(&self) -> Result<Status> {
+        let config_model = self.opencode_config_model()?;
+        let state_model = self.opencode_state_model()?;
+        let model = if self.kind == Kind::Kilo {
+            if state_model.is_empty() { config_model } else { state_model }
+        } else if config_model.is_empty() {
+            state_model
+        } else {
+            config_model
+        };
+        if model.is_empty() {
+            return Ok(Status::new(None, NOT_CONFIGURED));
+        }
+        let providers = self.catalog.tool_providers(self.name)?;
+        for (name, spec) in providers {
+            if spec.get("model").and_then(Value::as_str) == Some(&model) {
+                return Ok(Status::new(Some(name), model));
+            }
+        }
+        let prefix = model.split('/').next().unwrap_or("").to_string();
+        for (name, spec) in providers {
+            let theirs = spec.get("model").and_then(Value::as_str).unwrap_or("");
+            if theirs.split('/').next() == Some(prefix.as_str()) {
+                return Ok(Status::new(Some(name), model));
+            }
+        }
+        Ok(Status::new(None, model))
+    }
+
+    fn opencode_launch_args(&self, provider: &str, env: &mut Env) -> Result<Vec<String>> {
+        // OpenCode 2.x has no top-level --model, so the model goes in as
+        // inline config (1.x reads it too), merged over any the caller set.
+        let (model, small_model) = self.models(provider)?;
+        let mut inline = match env.get("OPENCODE_CONFIG_CONTENT").map(|t| serde_json::from_str::<Value>(t)) {
+            Some(Ok(Value::Object(map))) => map,
+            _ => Map::new(),
+        };
+        inline.insert("model".into(), Value::String(model));
+        inline.insert("small_model".into(), Value::String(small_model));
+        env.insert("OPENCODE_CONFIG_CONTENT".into(), python_json(&Value::Object(inline)));
+        // 2.x sessions otherwise attach to a shared background service, which
+        // never sees this process's keys or inline config.
+        Ok(if self.has_standalone(env) { vec!["--standalone".into()] } else { Vec::new() })
+    }
+
+    fn has_standalone(&self, env: &Env) -> bool {
+        let Ok(binary) = self.binary(env) else { return false };
+        let argv = vec![binary, "--help".into()];
+        run(&argv, None, Some(env), Some(Duration::from_secs(15)))
+            .map(|o| format!("{}{}", o.stdout, o.stderr).contains("--standalone"))
+            .unwrap_or(false)
+    }
+
+    // -- Pi and Hermes --------------------------------------------------------
+
+    fn ids(&self, provider: &str) -> Result<(String, String)> {
+        let spec = self.provider_spec(provider)?;
+        match (str_of(spec, "provider"), str_of(spec, "model")) {
+            (Some(target), Some(model)) => Ok((target.to_string(), model.to_string())),
+            _ => bail!("{}: provider '{provider}' needs provider and model", self.name),
+        }
+    }
+
+    fn pi_set(&self, provider: &str) -> Result<String> {
+        let path = self.config_path();
+        let (target, model) = self.ids(provider)?;
+        let mut settings = read_json(&path, false)?;
+        settings.insert("defaultProvider".into(), json!(target));
+        settings.insert("defaultModel".into(), json!(model));
+        settings.insert("enabledModels".into(), json!([format!("{target}/{model}")]));
+        write_json(&path, &settings)?;
+        Ok(format!("pi: {provider} ({target}/{model}, {})", path.display()))
+    }
+
+    fn pi_status(&self) -> Result<Status> {
+        let settings = read_json(&self.config_path(), false)?;
+        let target = settings.get("defaultProvider").cloned().filter(truthy_value);
+        let Some(target) = target else { return Ok(Status::new(None, NOT_CONFIGURED)) };
+        let model = settings.get("defaultModel").map(value_text).unwrap_or_else(|| "None".into());
+        let detail = format!("{}/{model}", value_text(&target));
+        self.match_status("provider", &target, detail)
+    }
+
+    fn hermes(&self, args: &[&str]) -> Result<String> {
+        let binary = self.binary(&process_env())?;
+        let argv: Vec<String> = std::iter::once(binary).chain(args.iter().map(|a| a.to_string())).collect();
+        let output = run(&argv, None, None, None)
+            .ok_or_else(|| Error(format!("hermes {} failed to start", args.join(" "))))?;
+        if !output.success() {
+            let message = if output.stderr.is_empty() { &output.stdout } else { &output.stderr };
+            bail!("hermes {} failed: {}", args.join(" "), message.trim());
+        }
+        Ok(output.stdout.trim().to_string())
+    }
+
+    fn hermes_set(&self, provider: &str) -> Result<String> {
+        // Hermes' own writer keeps plugins, skills and unrelated settings.
+        let (target, model) = self.ids(provider)?;
+        self.hermes(&["config", "set", "model.provider", &target])?;
+        self.hermes(&["config", "set", "model.default", &model])?;
+        Ok(format!("hermes: {provider} ({target}/{model})"))
+    }
+
+    fn hermes_status(&self) -> Result<Status> {
+        let target = self.hermes(&["config", "get", "model.provider"])?;
+        let model = self.hermes(&["config", "get", "model.default"])?;
+        if target.is_empty() {
+            return Ok(Status::new(None, NOT_CONFIGURED));
+        }
+        self.match_status("provider", &Value::String(target.clone()), format!("{target}/{model}"))
+    }
+
+    // -- GitHub Copilot CLI ---------------------------------------------------
+    //
+    // GitHub-hosted models plus BYOK providers in providers.json. Both kinds
+    // coexist, so the permanent switch only moves `model` in settings.json; a
+    // BYOK provider is added to providers.json (with an `apiKeyCommand`,
+    // never the key) when it is missing.
+
+    fn copilot_home(&self) -> PathBuf {
+        env_dir("COPILOT_HOME", "~/.copilot")
+    }
+
+    pub fn providers_path(&self) -> PathBuf {
+        let configured = str_of(self.spec, "providers_config")
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| std::env::var("COPILOT_PROVIDERS_CONFIG").ok().filter(|v| !v.is_empty()));
+        match configured {
+            Some(path) => expand(path),
+            None => self.copilot_home().join("providers.json"),
+        }
+    }
+
+    fn copilot_entry(&self, provider: &str) -> Result<Option<Object>> {
+        let mut entry = object(self.provider_spec(provider)?.get("provider_entry"));
+        if entry.is_empty() {
+            return Ok(None);
+        }
+        if str_of(&entry, "name").is_none() || str_of(&entry, "baseUrl").is_none() {
+            bail!("copilot: provider '{provider}' provider_entry needs name and baseUrl");
+        }
+        if let Some(command) = self.credential_command(provider) {
+            if !["apiKey", "apiKeyCommand", "bearerToken"].iter().any(|k| entry.contains_key(*k)) {
+                entry.insert("apiKeyCommand".into(), Value::String(copilot_shell_command(&command)));
+            }
+        }
+        Ok(Some(entry))
+    }
+
+    /// The value `--model` and settings.json take: `<provider>/<id>` for BYOK.
+    fn copilot_model(&self, provider: &str) -> Result<String> {
+        let Some(model) = str_of(self.provider_spec(provider)?, "model") else {
+            bail!("copilot: provider '{provider}' needs model");
+        };
+        Ok(match self.copilot_entry(provider)? {
+            Some(entry) => format!("{}/{model}", str_of(&entry, "name").unwrap_or("")),
+            None => model.to_string(),
+        })
+    }
+
+    /// Add the provider and model to a providers.json registry if missing.
+    fn copilot_with_entry(&self, registry: &Object, provider: &str) -> Result<Object> {
+        let Some(entry) = self.copilot_entry(provider)? else { return Ok(registry.clone()) };
+        let name = str_of(&entry, "name").unwrap_or("").to_string();
+        let mut registry = registry.clone();
+        let mut providers = registry.get("providers").and_then(Value::as_array).cloned().unwrap_or_default();
+        if !providers.iter().any(|p| p.get("name").and_then(Value::as_str) == Some(&name)) {
+            providers.push(Value::Object(entry));
+        }
+        let mut models = registry.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
+        let model_id = str_of(self.provider_spec(provider)?, "model").unwrap_or("").to_string();
+        let listed = models.iter().any(|m| {
+            m.get("provider").and_then(Value::as_str) == Some(&name) && m.get("id").and_then(Value::as_str) == Some(&model_id)
+        });
+        if !listed {
+            models.push(json!({"id": model_id, "provider": name}));
+        }
+        registry.insert("providers".into(), Value::Array(providers));
+        registry.insert("models".into(), Value::Array(models));
+        Ok(registry)
+    }
+
+    fn copilot_set(&self, provider: &str) -> Result<String> {
+        let model = self.copilot_model(provider)?;
+        if self.copilot_entry(provider)?.is_some() {
+            let path = self.providers_path();
+            let registry = read_json(&path, false)?;
+            let updated = self.copilot_with_entry(&registry, provider)?;
+            if updated != registry {
+                write_json(&path, &updated)?;
+            }
+        }
+        let path = self.config_path();
+        let mut settings = read_json(&path, false)?;
+        settings.insert("model".into(), Value::String(model.clone()));
+        write_json(&path, &settings)?;
+        Ok(format!("copilot: {provider} ({model}, {})", path.display()))
+    }
+
+    fn copilot_status(&self) -> Result<Status> {
+        let settings = read_json(&self.config_path(), false)?;
+        let Some(model) = settings.get("model").filter(|v| truthy_value(v)) else {
+            return Ok(Status::new(None, NOT_CONFIGURED));
+        };
+        let model = value_text(model);
+        let prefix = model.split('/').next().unwrap_or("").to_string();
+        let mut hosted: Option<String> = None;
+        for (name, spec) in self.catalog.tool_providers(self.name)? {
+            let entry = object(spec.get("provider_entry"));
+            if !entry.is_empty() && str_of(&entry, "name") == Some(prefix.as_str()) {
+                return Ok(Status::new(Some(name), model));
+            }
+            if entry.is_empty() && hosted.is_none() {
+                hosted = Some(name.clone());
+            }
+        }
+        // Anything that is not a BYOK provider's model is GitHub-hosted.
+        Ok(Status { provider: hosted, detail: model })
+    }
+
+    fn copilot_launch_args(&self, provider: &str, env: &mut Env) -> Result<Vec<String>> {
+        if self.copilot_entry(provider)?.is_some() {
+            // A one-shot never edits providers.json: run against a copy that
+            // has the provider (it holds a key command, not the key).
+            let registry = self.copilot_with_entry(&read_json(&self.providers_path(), false)?, provider)?;
+            let path = xdg("XDG_CACHE_HOME", "~/.cache").join("hbridge").join(format!("copilot-providers-{provider}.json"));
+            write_json(&path, &registry)?;
+            env.insert("COPILOT_PROVIDERS_CONFIG".into(), path_str(&path));
+        }
+        Ok(vec!["--model".into(), self.copilot_model(provider)?])
+    }
+}
+
+fn truthy_value(value: &Value) -> bool {
+    truthy(Some(value))
+}
+
+/// Copilot runs apiKeyCommand through a shell: write a path under the home
+/// directory as $HOME/..., so a providers.json shared between machines with
+/// different home paths keeps working.
+fn copilot_shell_command(command: &[String]) -> String {
+    let text = shell_join(command);
+    let home = path_str(&home_dir());
+    let first = &command[0];
+    if first.starts_with(&format!("{home}/")) && shell_quote(first) == *first {
+        return format!("$HOME{}", &text[home.len()..]);
+    }
+    text
+}
+
+/// JSON the way Python's `json.dumps(value)` writes it: `", "` and `": "`.
+pub fn python_json(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let items: Vec<String> = map.iter().map(|(k, v)| format!("{}: {}", Value::String(k.clone()), python_json(v))).collect();
+            format!("{{{}}}", items.join(", "))
+        }
+        Value::Array(items) => format!("[{}]", items.iter().map(python_json).collect::<Vec<_>>().join(", ")),
+        other => other.to_string(),
+    }
+}
+
+/// Where a harness's binary is on PATH (hbridge's shims skipped), if installed.
+pub fn which_harness(tool: &Tool) -> Option<String> {
+    which(&tool.binary_name(), &process_env())
+}
