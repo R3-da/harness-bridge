@@ -28,11 +28,7 @@ pub fn atomic_write(path: &Path, text: &str) -> Result<()> {
     let suffix: String = random_bytes(6).iter().map(|b| format!("{b:02x}")).collect();
     let temporary = dir.join(format!(".{name}.{suffix}"));
     let result = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
@@ -376,8 +372,7 @@ fn toml_string(value: &str) -> String {
 }
 
 pub fn toml_key(key: &str) -> String {
-    let bare = !key.is_empty()
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let bare = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if bare {
         key.to_string()
     } else {
@@ -398,10 +393,8 @@ pub fn toml_value(value: &Value) -> Result<String> {
             if map.is_empty() {
                 "{}".into()
             } else {
-                let inner: Result<Vec<String>> = map
-                    .iter()
-                    .map(|(k, v)| Ok(format!("{} = {}", toml_key(k), toml_value(v)?)))
-                    .collect();
+                let inner: Result<Vec<String>> =
+                    map.iter().map(|(k, v)| Ok(format!("{} = {}", toml_key(k), toml_value(v)?))).collect();
                 format!("{{ {} }}", inner?.join(", "))
             }
         }

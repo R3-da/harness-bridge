@@ -38,10 +38,7 @@ pub fn opencode_entry(service: &str, env: &Env, path: Option<&str>) -> Option<Ob
         let Ok(Value::Object(data)) = serde_json::from_str::<Value>(&text) else { continue };
         let entry = if let Some(Value::Object(accounts)) = data.get("accounts") {
             let active = data.get("active").and_then(|a| a.get(service)).and_then(Value::as_str);
-            active
-                .and_then(|id| accounts.get(id))
-                .and_then(|account| account.get("credential"))
-                .cloned()
+            active.and_then(|id| accounts.get(id)).and_then(|account| account.get("credential")).cloned()
         } else {
             data.get(service).cloned()
         };
@@ -54,7 +51,9 @@ pub fn opencode_entry(service: &str, env: &Env, path: Option<&str>) -> Option<Ob
 
 fn command_text(command: &Value) -> String {
     match command {
-        Value::Array(items) => items.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(" "),
+        Value::Array(items) => {
+            items.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(" ")
+        }
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }

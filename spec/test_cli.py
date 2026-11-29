@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from conftest import Home, exe, hbridge_command
+from conftest import VERSION, Home, exe, hbridge_command
 
 # --- catalog ---------------------------------------------------------------
 
@@ -227,7 +227,7 @@ def test_doctor_passes_when_keys_resolve(home: Home, go_key):
 
 
 def test_version(home: Home):
-    assert home.ok("--version").strip() == "hbridge 0.1.0"
+    assert home.ok("--version").strip() == f"hbridge {VERSION}"
 
 
 # --- shims -----------------------------------------------------------------

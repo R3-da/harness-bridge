@@ -20,14 +20,12 @@
 # Either way $out/bin/hbridge-desktop starts it.
 rustPlatform.buildRustPackage {
   pname = "harness-bridge-desktop";
-  version = "0.1.0";
+  version = "0.2.0";
 
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
       ../rust
-      ../src/hbridge/default_catalog.toml
-      ../src/hbridge/ui.html
     ];
   };
   cargoRoot = "rust";

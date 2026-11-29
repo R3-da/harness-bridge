@@ -132,10 +132,8 @@ pub fn put(name: &str, key: &str) -> Result<String> {
         }
         Backend::SecretService => {
             let label = format!("--label=hbridge {name}");
-            let output = call(
-                &["secret-tool", "store", &label, "service", SERVICE, "account", name],
-                Some(&key),
-            )?;
+            let output =
+                call(&["secret-tool", "store", &label, "service", SERVICE, "account", name], Some(&key))?;
             if !output.success() {
                 bail!("could not save the key in the Secret Service");
             }

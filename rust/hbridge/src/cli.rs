@@ -246,7 +246,9 @@ fn split_flags<'a>(
             let Some(value) = args.get(i + 1) else { bail!("argument {name}: expected one argument") };
             values.insert(*name, value.clone());
             i += 1;
-        } else if let Some((name, value)) = valued.iter().find_map(|v| arg.strip_prefix(&format!("{v}=")).map(|val| (*v, val))) {
+        } else if let Some((name, value)) =
+            valued.iter().find_map(|v| arg.strip_prefix(&format!("{v}=")).map(|val| (*v, val)))
+        {
             values.insert(name, value.to_string());
         } else if arg.starts_with('-') && arg.len() > 1 {
             bail!("unrecognized arguments: {arg}");
@@ -347,7 +349,8 @@ fn cmd_run(global: &Global, tool: &str, rest: &[String], print: bool) -> Result<
         env.sort();
         let mut unset: Vec<&String> = inherited.keys().filter(|k| !launch.env.contains_key(*k)).collect();
         unset.sort();
-        let env: serde_json::Map<String, Value> = env.into_iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        let env: serde_json::Map<String, Value> =
+            env.into_iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let report = json!({"argv": launch.argv, "env": env, "unset": unset});
         println!("{}", crate::files::to_json_indent(&report, 2));
         return Ok(0);
@@ -394,7 +397,9 @@ fn cmd_key(global: &Global, words: &[String]) -> Result<i32> {
                 read_hidden(&format!("{name} key (input hidden): "))?
             } else {
                 let mut text = String::new();
-                std::io::stdin().read_to_string(&mut text).map_err(|e| Error(format!("cannot read stdin: {e}")))?;
+                std::io::stdin()
+                    .read_to_string(&mut text)
+                    .map_err(|e| Error(format!("cannot read stdin: {e}")))?;
                 text
             };
             println!("saved {name} key in {}", keystore::put(name, &value)?);
@@ -415,7 +420,10 @@ fn read_hidden(prompt: &str) -> Result<String> {
     use std::os::fd::AsRawFd;
     let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty");
     let (mut reader, fd): (Box<dyn std::io::BufRead>, i32) = match &tty {
-        Ok(file) => (Box::new(std::io::BufReader::new(file.try_clone().map_err(|e| Error(e.to_string()))?)), file.as_raw_fd()),
+        Ok(file) => (
+            Box::new(std::io::BufReader::new(file.try_clone().map_err(|e| Error(e.to_string()))?)),
+            file.as_raw_fd(),
+        ),
         Err(_) => (Box::new(std::io::stdin().lock()), std::io::stdin().as_raw_fd()),
     };
     eprint!("{prompt}");
@@ -459,9 +467,18 @@ fn cmd_providers(global: &Global, wanted: &[String]) -> Result<i32> {
         for (provider, spec) in catalog.tool_providers(tool.name)? {
             let meta = catalog.provider(provider);
             let model = model_of(spec);
-            let aliases: Vec<&str> = meta.get("aliases").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-            let sub = if tool.spec.get("subscription").and_then(Value::as_str) == Some(provider) { " (subscription)" } else { "" };
-            let aliases = if aliases.is_empty() { String::new() } else { format!("  aliases: {}", aliases.join(", ")) };
+            let aliases: Vec<&str> = meta
+                .get("aliases")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let sub = if tool.spec.get("subscription").and_then(Value::as_str) == Some(provider) {
+                " (subscription)"
+            } else {
+                ""
+            };
+            let aliases =
+                if aliases.is_empty() { String::new() } else { format!("  aliases: {}", aliases.join(", ")) };
             println!("  {provider:<12} {model}{sub}{aliases}");
         }
     }
@@ -499,9 +516,11 @@ fn cmd_init(global: &Global, force: bool) -> Result<i32> {
         return Ok(1);
     }
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| Error(format!("cannot create {}: {e}", parent.display())))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| Error(format!("cannot create {}: {e}", parent.display())))?;
     }
-    std::fs::write(&path, STARTER_CATALOG).map_err(|e| Error(format!("cannot write {}: {e}", path.display())))?;
+    std::fs::write(&path, STARTER_CATALOG)
+        .map_err(|e| Error(format!("cannot write {}: {e}", path.display())))?;
     println!("wrote {}", path.display());
     Ok(0)
 }
@@ -568,9 +587,11 @@ fn cmd_install_shims(
     let command = command.map(|c| shell_split(&c));
     let written = shims::install(&catalog, &directory, &wanted, wrap, force, command)?;
     println!("installed {} commands in {}:", written.len(), directory.display());
-    let names: Vec<String> = written.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+    let names: Vec<String> =
+        written.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
     println!("  {}", names.join(" "));
-    let on_path = std::env::var("PATH").unwrap_or_default().split(':').any(|d| d == directory.to_string_lossy());
+    let on_path =
+        std::env::var("PATH").unwrap_or_default().split(':').any(|d| d == directory.to_string_lossy());
     if !on_path {
         println!("note: {} is not on PATH", directory.display());
     }

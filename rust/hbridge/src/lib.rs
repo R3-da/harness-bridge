@@ -19,8 +19,8 @@ pub use error::{Error, Result};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The built-in catalog, shared with the Python implementation.
-pub const DEFAULT_CATALOG: &str = include_str!("../../../src/hbridge/default_catalog.toml");
+/// The built-in catalog: providers, credentials and every harness.
+pub const DEFAULT_CATALOG: &str = include_str!("../assets/default_catalog.toml");
 
-/// The routing page, shared with the Python implementation.
-pub const UI_HTML: &str = include_str!("../../../src/hbridge/ui.html");
+/// The routing page `hbridge ui` and the desktop app serve.
+pub const UI_HTML: &str = include_str!("../assets/ui.html");

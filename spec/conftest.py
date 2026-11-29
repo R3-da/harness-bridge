@@ -1,10 +1,10 @@
 """Black-box spec for hbridge: every test drives a real hbridge binary.
 
 The binary under test is $HBRIDGE_BIN (a path, or a command line); by
-default the Python implementation in src/ runs. The Rust implementation
-must pass the same suite:
+default the debug build in rust/target/debug/hbridge (`cargo build` first):
 
-    HBRIDGE_BIN=rust/target/debug/hbridge pytest spec
+    cd rust && cargo build && cd .. && pytest spec
+    HBRIDGE_BIN=/path/to/hbridge pytest spec
 
 Each test gets an isolated home with fake harness binaries on PATH and a
 clean environment; nothing reads the real machine's configs or keychain.
@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import shlex
 import stat
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +40,11 @@ elif args[:2] == ["config", "get"]:
 """
 
 
+DEFAULT_BIN = ROOT / "rust" / "target" / "debug" / "hbridge"
+# The version hbridge reports, from the workspace manifest.
+VERSION = tomllib.loads((ROOT / "rust" / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+
+
 def hbridge_command() -> list[str]:
     explicit = os.environ.get("HBRIDGE_BIN")
     if explicit:
@@ -46,7 +53,19 @@ def hbridge_command() -> list[str]:
         if not first.is_absolute() and (ROOT / first).exists():
             parts[0] = str(ROOT / first)
         return parts
-    return [sys.executable, "-m", "hbridge"]
+    if not DEFAULT_BIN.exists():
+        pytest.exit(f"{DEFAULT_BIN} is missing: run `cargo build` in rust/, or set HBRIDGE_BIN", 2)
+    return [str(DEFAULT_BIN)]
+
+
+def shown(path) -> str:
+    """A path as hbridge displays it: under the account's real home as ~/...
+
+    (In a sandboxed build the account home can contain the test's temporary
+    directory, so the expected value has to follow the same rule.)"""
+    text = str(path)
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    return text.replace(home + "/", "~/") if home not in ("", "/") else text
 
 
 def exe(path: Path, text: str) -> Path:
@@ -129,7 +148,7 @@ class Home:
         return json.loads(self.ok("run", "--print", tool, *rest, env=env))
 
 
-PASSTHROUGH = ("PYTHONPATH", "SYSTEMROOT", "TMPDIR", "LANG", "LC_ALL")
+PASSTHROUGH = ("TMPDIR", "LANG", "LC_ALL")
 
 
 @pytest.fixture
@@ -160,8 +179,6 @@ def home(tmp_path) -> Home:
     env["PATH"] = os.pathsep.join(p for p in [str(h.bin), extra, "/usr/bin", "/bin"] if p)
     env["HBRIDGE_CATALOG"] = str(h.catalog)
     env["HBRIDGE_KEYSTORE"] = "file"  # never the real Keychain
-    if not os.environ.get("HBRIDGE_BIN"):
-        env["PYTHONPATH"] = str(ROOT / "src")
     h.env = env
     h.catalog.write_text('[settings]\nself = "hbridge"\n')
     return h

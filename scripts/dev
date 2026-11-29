@@ -5,19 +5,13 @@
 #   dev --real <args>   uses your real configs (~/.claude, ~/.codex, ...)
 #   dev --reset         deletes the sandbox
 #
-# HB_SANDBOX defaults to ~/.hbridge-sandbox. The Rust build runs (rebuilt
-# first, quietly); HBRIDGE_DEV_IMPL=python runs the Python version instead.
+# HB_SANDBOX defaults to ~/.hbridge-sandbox. The CLI is rebuilt first (quietly).
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 sandbox="${HB_SANDBOX:-$HOME/.hbridge-sandbox}"
-if [ "${HBRIDGE_DEV_IMPL:-rust}" = python ]; then
-  export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
-  hbridge=(python3 -m hbridge)
-else
-  cargo build --quiet --manifest-path "$repo/rust/Cargo.toml"
-  hbridge=("$repo/rust/target/debug/hbridge")
-fi
+cargo build --quiet --manifest-path "$repo/rust/Cargo.toml" -p hbridge
+hbridge=("$repo/rust/target/debug/hbridge")
 
 case "${1:-}" in
   --real)

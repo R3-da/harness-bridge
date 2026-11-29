@@ -16,10 +16,8 @@
     in
     {
       packages = forAll (pkgs: rec {
-        # The Rust implementation. Its build runs the spec suite (spec/).
+        # The hbridge CLI. Its build runs the unit tests and the spec (spec/).
         harness-bridge = pkgs.callPackage ./nix/package-rust.nix { };
-        # The original Python implementation, kept while the Rust one beds in.
-        harness-bridge-python = pkgs.callPackage ./nix/package.nix { };
         # The desktop app (menu bar switch + routing page window).
         harness-bridge-desktop = pkgs.callPackage ./nix/package-desktop.nix { };
         default = harness-bridge;
@@ -32,7 +30,7 @@
           packages =
             with pkgs;
             [
-              # Rust engine (rust/)
+              # The hbridge crate (rust/hbridge)
               cargo
               rustc
               clippy
@@ -40,7 +38,7 @@
               rust-analyzer
               # Desktop app (rust/desktop): the Tauri CLI
               cargo-tauri
-              # Python reference implementation and the shared spec tests
+              # The behaviour spec (spec/) is a pytest suite
               (python3.withPackages (ps: [ ps.pytest ]))
             ]
             # The desktop app's webview and tray on Linux (macOS uses its SDK).
@@ -58,10 +56,10 @@
         };
       });
 
-      # Both package builds run their tests; the Rust one also runs spec/.
+      # `nix flake check` builds both packages; the CLI build runs every test.
       checks = forAll (pkgs: {
         harness-bridge = self.packages.${pkgs.stdenv.hostPlatform.system}.harness-bridge;
-        harness-bridge-python = self.packages.${pkgs.stdenv.hostPlatform.system}.harness-bridge-python;
+        harness-bridge-desktop = self.packages.${pkgs.stdenv.hostPlatform.system}.harness-bridge-desktop;
       });
 
       overlays.default = final: _prev: {

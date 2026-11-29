@@ -3,10 +3,14 @@ resolver = "2"
 members = ["hbridge", "desktop"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+rust-version = "1.82"
 license = "MIT"
 authors = ["Reda Haddan"]
+repository = "https://github.com/R3-da/harness-bridge"
+homepage = "https://github.com/R3-da/harness-bridge"
+readme = "../README.md"
 
 [profile.release]
 lto = true

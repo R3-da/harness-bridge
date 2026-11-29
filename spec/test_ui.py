@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from conftest import Home, hbridge_command
+from conftest import VERSION, Home, hbridge_command, shown
 
 
 class Server:
@@ -96,8 +96,8 @@ def test_state_describes_harnesses_and_providers(home: Home):
     assert codex["one_shots"]["openrouter"] == "codex-or"
     assert codex["switch_command"] == "cxuse"
     assert codex["subscription"] == "openai"
-    assert codex["binary"] == str(home.bin / "codex")
-    assert codex["config"] == str(home.path(".codex/config.toml"))  # sandbox: full paths
+    assert codex["binary"] == shown(home.bin / "codex")
+    assert codex["config"] == shown(home.path(".codex/config.toml"))
     assert tool(state, "opencode")["switch_command"] == "ocuse"
     assert tool(state, "opencode")["login"] is None
     assert provider(state, "openrouter")["has_key"] is True
@@ -106,8 +106,8 @@ def test_state_describes_harnesses_and_providers(home: Home):
     assert provider(state, "anthropic")["has_key"] is None
     assert provider(state, "go")["label"] == "OpenCode Go"
     assert state["sandbox"] == str(home.root)
-    assert state["version"] == "0.1.0"
-    assert state["catalog"] == ["built-in", str(home.catalog)]
+    assert state["version"] == VERSION
+    assert state["catalog"] == ["built-in", shown(home.catalog)]
     assert state["keystore"].startswith("hbridge (")
     assert state["outdated_by"] is None
 
@@ -115,7 +115,7 @@ def test_state_describes_harnesses_and_providers(home: Home):
 def test_state_lists_files(server: Server, home: Home):
     kilo = {f["label"]: f for f in tool(server.state(), "kilo")["files"]}
     assert set(kilo) == {"config", "model state"}
-    assert kilo["model state"]["path"] == str(home.path(".local/state/kilo/model.json"))
+    assert kilo["model state"]["path"] == shown(home.path(".local/state/kilo/model.json"))
     assert kilo["model state"]["exists"] is False
     copilot = {f["label"] for f in tool(server.state(), "copilot")["files"]}
     assert copilot == {"config", "BYOK providers"}

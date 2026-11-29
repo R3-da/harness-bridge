@@ -106,9 +106,7 @@ pub fn is_shim(path: &Path) -> bool {
 }
 
 fn is_executable(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+    fs::metadata(path).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
 fn search_path(binary: &str, env: &Env, skip_shims: bool) -> Option<String> {
@@ -180,9 +178,7 @@ pub fn shell_quote(word: &str) -> String {
     if word.is_empty() {
         return "''".into();
     }
-    let safe = word
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    let safe = word.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
     if safe {
         word.to_string()
     } else {

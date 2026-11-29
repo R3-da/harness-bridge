@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = str(ROOT / "src")
+HBRIDGE = str(ROOT / "rust" / "target" / "debug" / "hbridge")  # cargo build first
 OUT = ROOT / "docs" / "assets"
 CHROME = os.environ.get("CHROME")  # optional: use an installed Chrome instead of Playwright's
 H = Path("/tmp/hbridge-demo/home")  # shown as ~ in the UI
@@ -38,9 +38,9 @@ elif a[:2] == ["config", "get"]: print(d.get(a[2], ""))
     (H / ".pi/agent/settings.json").write_text(json.dumps({"defaultProvider": "openrouter", "defaultModel": "deepseek/deepseek-v4.1-flash"}))
 
 def start_server():
-    env = {"HOME": str(H), "PATH": f"{H}/bin:/usr/bin:/bin", "PYTHONPATH": SRC,
+    env = {"HOME": str(H), "PATH": f"{H}/bin:/usr/bin:/bin",
            "HERMES_HOME": str(H / ".hermes"), "OPENCODE_GO_API_KEY": "demo", "OPENROUTER_API_KEY": "demo"}
-    proc = subprocess.Popen([sys.executable, "-m", "hbridge", "ui", "--no-open"], env=env, stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen([HBRIDGE, "ui", "--no-open"], env=env, stdout=subprocess.PIPE, text=True)
     url = re.search(r"(http://\S+)", proc.stdout.readline()).group(1)
     return proc, url
 

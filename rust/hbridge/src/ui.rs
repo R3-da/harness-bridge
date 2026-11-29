@@ -48,7 +48,10 @@ fn one_shot(catalog: &Catalog, tool: &str, provider: &str) -> String {
         .find_map(|k| spec.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
         .unwrap_or(tool)
         .to_string();
-    let prefix = Path::new(&prefix_source).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(prefix_source);
+    let prefix = Path::new(&prefix_source)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or(prefix_source);
     let names: Vec<String> = catalog
         .provider(provider)
         .get("shim_names")
@@ -106,7 +109,12 @@ fn fingerprint(tool: &Tool) -> String {
         let mark = fs::metadata(&path)
             .ok()
             .map(|m| {
-                let nanos = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+                let nanos = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
                 format!("{nanos}:{}", m.len())
             })
             .unwrap_or_else(|| "-".into());
@@ -178,7 +186,10 @@ impl Login {
         let tail = lines[lines.len().saturating_sub(2)..].join(" ");
         let tail: String = tail.chars().take(300).collect();
         if tail.is_empty() {
-            format!("exited with code {}", self.poll().map(|c| c.to_string()).unwrap_or_else(|| "None".into()))
+            format!(
+                "exited with code {}",
+                self.poll().map(|c| c.to_string()).unwrap_or_else(|| "None".into())
+            )
         } else {
             tail
         }
@@ -204,7 +215,8 @@ pub struct LoginTable {
 /// The /nix/store/<hash>-<name> directory a path lives in, if any.
 fn store_package(path: &Path) -> Option<String> {
     let resolved = realpath(path);
-    let parts: Vec<String> = resolved.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let parts: Vec<String> =
+        resolved.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     (parts.len() > 3 && parts[1] == "nix" && parts[2] == "store").then(|| format!("/nix/store/{}", parts[3]))
 }
 
@@ -221,7 +233,8 @@ pub fn outdated_by() -> Option<String> {
 /// Everything the page draws. Contains no secrets.
 pub fn build_state(catalog: &Catalog, logins: &mut LoginTable) -> Result<Value> {
     // A login that just finished: forget it, keep why it failed, re-check status.
-    let finished: Vec<String> = logins.running.iter_mut().filter_map(|(n, l)| l.poll().map(|_| n.clone())).collect();
+    let finished: Vec<String> =
+        logins.running.iter_mut().filter_map(|(n, l)| l.poll().map(|_| n.clone())).collect();
     for name in finished {
         if let Some(mut login) = logins.running.remove(&name) {
             if login.poll() != Some(0) {
@@ -267,8 +280,10 @@ pub fn build_state(catalog: &Catalog, logins: &mut LoginTable) -> Result<Value> 
             .into_iter()
             .map(|(label, path)| json!({"label": label, "path": display(&path_str(&path)), "exists": path.exists()}))
             .collect();
-        let models: Map<String, Value> = tool_providers.iter().map(|(p, s)| (p.clone(), json!(model_of(s)))).collect();
-        let one_shots: Map<String, Value> = tool_providers.keys().map(|p| (p.clone(), json!(one_shot(catalog, name, p)))).collect();
+        let models: Map<String, Value> =
+            tool_providers.iter().map(|(p, s)| (p.clone(), json!(model_of(s)))).collect();
+        let one_shots: Map<String, Value> =
+            tool_providers.keys().map(|p| (p.clone(), json!(one_shot(catalog, name, p)))).collect();
         let switch = tool
             .spec
             .get("switch_command")
@@ -297,9 +312,11 @@ pub fn build_state(catalog: &Catalog, logins: &mut LoginTable) -> Result<Value> 
         if let Some(argv) = argv {
             let running = logins.running.get_mut(name).is_some_and(|l| l.poll().is_none());
             let (logged_in, checking) = login_state(catalog, &tool, running);
-            let program = Path::new(&argv[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let program =
+                Path::new(&argv[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let command = shell_join(&[vec![program], argv[1..].to_vec()].concat());
-            let error = if running || logged_in == Some(true) { None } else { logins.errors.get(name).cloned() };
+            let error =
+                if running || logged_in == Some(true) { None } else { logins.errors.get(name).cloned() };
             entry["login"] = json!({
                 "command": command,
                 "logged_in": logged_in,
@@ -399,15 +416,13 @@ fn percent_decode(text: &str) -> String {
     while i < bytes.len() {
         match bytes[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(&text[i + 1..i + 3], 16) {
-                    Ok(byte) => {
-                        out.push(byte);
-                        i += 2;
-                    }
-                    Err(_) => out.push(b'%'),
+            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&text[i + 1..i + 3], 16) {
+                Ok(byte) => {
+                    out.push(byte);
+                    i += 2;
                 }
-            }
+                Err(_) => out.push(b'%'),
+            },
             other => out.push(other),
         }
         i += 1;
@@ -538,7 +553,9 @@ impl Server {
                 });
                 match result {
                     Ok(value) => json_response(200, value),
-                    Err(error) if error.0 == MALFORMED => json_response(400, json!({"error": "missing or malformed fields"})),
+                    Err(error) if error.0 == MALFORMED => {
+                        json_response(400, json!({"error": "missing or malformed fields"}))
+                    }
                     Err(error) => json_response(422, json!({"error": error.0})),
                 }
             }
@@ -613,7 +630,8 @@ fn start_login(catalog: &Catalog, body: &Map<String, Value>, logins: &mut LoginT
     }
     let code = login.poll();
     let output = login.output();
-    let program = Path::new(&argv[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let program =
+        Path::new(&argv[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let command = shell_join(&[vec![program], argv[1..].to_vec()].concat());
     if matches!(code, Some(c) if c != 0) {
         return Err(Error(format!("`{command}` failed here, try it in a terminal ({})", login.failure())));
@@ -634,9 +652,15 @@ fn open_browser(url: &str) {
 
 /// Bind the server; the caller decides how to run it.
 pub fn bind(port: u16, catalog_path: Option<PathBuf>) -> Result<(Arc<Server>, TcpListener)> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| Error(format!("cannot listen on 127.0.0.1:{port}: {e}")))?;
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| Error(format!("cannot listen on 127.0.0.1:{port}: {e}")))?;
     let port = listener.local_addr().map_err(|e| Error(e.to_string()))?.port();
-    let server = Arc::new(Server { token: token_urlsafe(24), port, catalog_path, logins: Mutex::new(LoginTable::default()) });
+    let server = Arc::new(Server {
+        token: token_urlsafe(24),
+        port,
+        catalog_path,
+        logins: Mutex::new(LoginTable::default()),
+    });
     Ok((server, listener))
 }
 

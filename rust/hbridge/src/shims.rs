@@ -83,7 +83,11 @@ pub fn plan(catalog: &Catalog, tools: &[String], wrap: bool) -> Vec<Shim> {
             }
         }
         if wrap {
-            shims.push(Shim { name: prefix.clone(), args: vec!["run".into(), tool.clone(), "default".into()], passthrough_sep: true });
+            shims.push(Shim {
+                name: prefix.clone(),
+                args: vec!["run".into(), tool.clone(), "default".into()],
+                passthrough_sep: true,
+            });
         }
     }
     shims

@@ -5,20 +5,17 @@
   coreutils,
 }:
 
-# The Rust hbridge. Its build runs the crate's unit tests and then the whole
+# The hbridge CLI. Its build runs the crate's unit tests and then the whole
 # implementation-independent spec (spec/) against the binary it just built.
 rustPlatform.buildRustPackage {
   pname = "harness-bridge";
-  version = "0.1.0";
+  version = "0.2.0";
 
-  # The crate embeds the catalog and the routing page from src/hbridge/.
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
       ../rust
       ../spec
-      ../src/hbridge/default_catalog.toml
-      ../src/hbridge/ui.html
     ];
   };
   cargoRoot = "rust";

@@ -76,7 +76,14 @@ fn snapshot() -> Snapshot {
             .tool_providers(name)
             .map(|p| p.keys().map(|k| (k.clone(), provider_label(&catalog, k))).collect())
             .unwrap_or_default();
-        entries.push(Entry { id: name.to_string(), label: tool.label(), installed, current, detail, providers });
+        entries.push(Entry {
+            id: name.to_string(),
+            label: tool.label(),
+            installed,
+            current,
+            detail,
+            providers,
+        });
     }
     Snapshot { entries, error: None, update }
 }
@@ -84,7 +91,13 @@ fn snapshot() -> Snapshot {
 fn build_menu(app: &AppHandle, snap: &Snapshot) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     if let Some(error) = &snap.error {
-        menu.append(&MenuItem::with_id(app, "error", format!("Catalog error: {error}"), false, None::<&str>)?)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            "error",
+            format!("Catalog error: {error}"),
+            false,
+            None::<&str>,
+        )?)?;
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
     for entry in &snap.entries {
@@ -125,7 +138,13 @@ fn build_menu(app: &AppHandle, snap: &Snapshot) -> tauri::Result<Menu<Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "open", "Open routing page…", true, None::<&str>)?)?;
     if snap.update.is_some() {
-        menu.append(&MenuItem::with_id(app, "update", "hbridge was updated: restart to use it", true, None::<&str>)?)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            "update",
+            "hbridge was updated: restart to use it",
+            true,
+            None::<&str>,
+        )?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quit Harness Bridge", true, None::<&str>)?)?;
@@ -213,9 +232,7 @@ fn open_window(app: &AppHandle, url: &str) {
 fn store_package(path: &Path) -> Option<PathBuf> {
     let resolved = realpath(path);
     let parts: Vec<_> = resolved.components().collect();
-    let is_store = parts.len() > 3
-        && parts[1].as_os_str() == "nix"
-        && parts[2].as_os_str() == "store";
+    let is_store = parts.len() > 3 && parts[1].as_os_str() == "nix" && parts[2].as_os_str() == "store";
     is_store.then(|| parts[..4].iter().collect())
 }
 
@@ -228,9 +245,9 @@ fn newer_build() -> Option<PathBuf> {
 }
 
 fn restart_into(package: &Path) {
-    let app_bundle = std::fs::read_dir(package.join("Applications"))
-        .ok()
-        .and_then(|mut entries| entries.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "app"))));
+    let app_bundle = std::fs::read_dir(package.join("Applications")).ok().and_then(|mut entries| {
+        entries.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "app")))
+    });
     match app_bundle {
         Some(bundle) if cfg!(target_os = "macos") => {
             let _ = Command::new("open").arg("-n").arg(bundle).spawn();
@@ -250,7 +267,12 @@ fn print_menu() {
     }
     for entry in &snap.entries {
         let current = entry.current.as_deref().unwrap_or("-");
-        println!("{} [{}] {}", entry.label, if entry.installed { current } else { "not installed" }, entry.detail);
+        println!(
+            "{} [{}] {}",
+            entry.label,
+            if entry.installed { current } else { "not installed" },
+            entry.detail
+        );
         for (provider, label) in &entry.providers {
             let mark = if entry.current.as_deref() == Some(provider.as_str()) { "x" } else { " " };
             println!("  [{mark}] {label} ({provider})");

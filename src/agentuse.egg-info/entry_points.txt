@@ -1,0 +1,2 @@
+[console_scripts]
+agentuse = agentuse.cli:main
