@@ -16,7 +16,7 @@
     in
     {
       packages = forAll (pkgs: rec {
-        # The hbridge CLI. Its build runs the unit tests and the spec (spec/).
+        # The hbridge CLI. Its build runs every test (rust/hbridge/tests).
         harness-bridge = pkgs.callPackage ./nix/package-rust.nix { };
         # The desktop app (menu bar switch + routing page window).
         harness-bridge-desktop = pkgs.callPackage ./nix/package-desktop.nix { };
@@ -38,8 +38,6 @@
               rust-analyzer
               # Desktop app (rust/desktop): the Tauri CLI
               cargo-tauri
-              # The behaviour spec (spec/) is a pytest suite
-              (python3.withPackages (ps: [ ps.pytest ]))
             ]
             # The desktop app's webview and tray on Linux (macOS uses its SDK).
             ++ lib.optionals stdenv.hostPlatform.isLinux [

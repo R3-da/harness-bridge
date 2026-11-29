@@ -1,12 +1,11 @@
 {
   lib,
   rustPlatform,
-  python3,
   coreutils,
 }:
 
-# The hbridge CLI. Its build runs the crate's unit tests and then the whole
-# implementation-independent spec (spec/) against the binary it just built.
+# The hbridge CLI. Its build runs every test: the unit tests and the
+# black-box behaviour tests in rust/hbridge/tests, against the binary it built.
 rustPlatform.buildRustPackage {
   pname = "harness-bridge";
   version = "0.2.0";
@@ -15,7 +14,6 @@ rustPlatform.buildRustPackage {
     root = ../.;
     fileset = lib.fileset.unions [
       ../rust
-      ../spec
     ];
   };
   cargoRoot = "rust";
@@ -23,12 +21,9 @@ rustPlatform.buildRustPackage {
   buildAndTestSubdir = "rust/hbridge";
   cargoLock.lockFile = ../rust/Cargo.lock;
 
-  nativeCheckInputs = [ (python3.withPackages (ps: [ ps.pytest ])) ];
-  postCheck = ''
-    HBRIDGE_BIN="$(find "$PWD" -path '*/release/hbridge' -type f -perm -u+x | head -n1)"
-    export HBRIDGE_BIN
-    export HBRIDGE_SPEC_PATH=${coreutils}/bin
-    python3 -m pytest spec -q -p no:cacheprovider
+  # The fake harnesses in the behaviour tests need sh, cat and sleep.
+  preCheck = ''
+    export HBRIDGE_TEST_PATH=${coreutils}/bin
   '';
 
   meta = {

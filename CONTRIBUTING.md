@@ -5,9 +5,9 @@ Thanks for helping. Bug reports, harness support and fixes are all welcome.
 ## Set up
 
 Everything the project needs comes from its own Nix dev shell
-([`flake.nix`](flake.nix)): the Rust toolchain, the Tauri CLI for the
-desktop app (plus its webview libraries on Linux), and Python with pytest
-for the behaviour spec. Nothing is installed globally.
+([`flake.nix`](flake.nix)): the Rust toolchain and the Tauri CLI for the
+desktop app (plus its webview libraries on Linux). Nothing is installed
+globally.
 
 ```sh
 direnv allow            # once; or prefix commands with `nix develop -c`
@@ -20,7 +20,7 @@ direnv allow            # once; or prefix commands with `nix develop -c`
 | `rust/hbridge` | The `hbridge` crate: library (catalog, keys, harness adapters, shims, routing page server) and the CLI |
 | `rust/hbridge/assets` | The built-in catalog and the routing page, embedded in the binary |
 | `rust/desktop` | The desktop app (Tauri): menu bar switch + routing page window |
-| `spec` | Black-box behaviour spec: drives a real `hbridge` binary through its CLI, files and HTTP API |
+| `rust/hbridge/tests` | Black-box behaviour tests: drive the real `hbridge` binary through its CLI, files and HTTP API |
 | `nix` | Packages and the home-manager module |
 | `scripts/dev` | Run this checkout's hbridge against a sandboxed home |
 
@@ -29,16 +29,15 @@ direnv allow            # once; or prefix commands with `nix develop -c`
 ```sh
 cd rust
 cargo build                                   # CLI and desktop app
-cargo test -p hbridge                         # unit tests
+cargo test -p hbridge                         # unit and behaviour tests
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 cd ..
-pytest spec                                   # behaviour spec, against rust/target/debug/hbridge
 nix flake check                               # what CI runs: both packages, sandboxed
 ```
 
-The spec uses fake harness binaries and a temporary `HOME`; it never reads or
-writes your real configuration or Keychain. `HBRIDGE_BIN=/path/to/hbridge
-pytest spec` runs it against another build.
+The behaviour tests in `rust/hbridge/tests` run the binary Cargo just built
+in a temporary `HOME` with fake harness binaries; they never read or write
+your real configuration or Keychain.
 
 To try a change by hand:
 
@@ -60,8 +59,9 @@ nix develop .#media -c python scripts/capture_media.py
 
 ## Changes
 
-- Behaviour users can see gets a test in `spec/` (it is the contract the
-  binary keeps). Internals can use `cargo test`.
+- Behaviour users can see gets a black-box test in `rust/hbridge/tests`
+  (output, exit status, files written, HTTP API). Internals can use unit
+  tests next to the code.
 - Keep harness quirks documented in the README's "Harness notes".
 - Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
@@ -74,5 +74,5 @@ nix develop .#media -c python scripts/capture_media.py
    `set` / `status` / `launch_args` arms) and its switch command in
    `rust/hbridge/src/shims.rs`.
 3. Cover the permanent switch, status and a one-shot launch in
-   `spec/test_harnesses.py`.
+   `rust/hbridge/tests/harnesses.rs`.
 4. Document where it keeps its provider in the README.

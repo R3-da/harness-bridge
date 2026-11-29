@@ -43,12 +43,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-      - name: unit tests
+      # Unit tests and the black-box behaviour tests (rust/hbridge/tests).
+      - name: cargo test
         run: nix develop -c cargo test --manifest-path rust/Cargo.toml -p hbridge
-      - name: build the CLI
-        run: nix develop -c cargo build --manifest-path rust/Cargo.toml -p hbridge
-      - name: behaviour spec
-        run: nix develop -c pytest spec -q
 
   nix:
     name: nix flake check (${{ matrix.os }})
@@ -60,6 +57,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
-      # Builds both packages (the CLI build runs the unit tests and the spec
-      # again, sandboxed) and the desktop app.
+      # Builds both packages (the CLI build runs every test again, sandboxed)
+      # and the desktop app.
       - run: nix flake check -L

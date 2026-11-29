@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The behaviour spec is now Rust integration tests (`rust/hbridge/tests`), so
+  `cargo test` runs everything and the project needs no Python outside the
+  README media script.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

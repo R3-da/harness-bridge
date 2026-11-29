@@ -5,5 +5,5 @@
 ## Checklist
 
 - [ ] `cargo fmt` and `cargo clippy -- -D warnings` are clean
-- [ ] New behaviour is covered in `spec/` (or `cargo test` for internals)
+- [ ] New behaviour has a test in `rust/hbridge/tests` (or a unit test for internals)
 - [ ] `CHANGELOG.md` has an entry under "Unreleased" if users will notice

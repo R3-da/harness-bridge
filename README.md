@@ -331,9 +331,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). In short: every tool comes from the
 project's dev shell (`direnv allow`, or `nix develop -c ...`), and
 
 ```sh
-cd rust && cargo build && cargo test && cd ..   # build, unit tests
-pytest spec                                     # the behaviour spec
-nix flake check                                 # what CI runs
+cd rust && cargo build && cargo test   # build, then every test
+nix flake check                        # what CI runs
 ```
 
 `dev <args>` runs this checkout's hbridge against a sandboxed home.

@@ -1,0 +1,435 @@
+//! Catalog, credentials, keys, shims and the general CLI.
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+
+use common::*;
+use serde_json::{json, Value};
+
+// --- catalog ---------------------------------------------------------------
+
+#[test]
+fn user_catalog_merges_on_defaults() {
+    let home = Home::new();
+    home.write("catalog.toml", "[tools.codex.providers.go]\nmodel = \"glm-5.3\"\n");
+    let data: Value = serde_json::from_str(&home.ok(&["catalog"])).unwrap();
+    let go = &data["tools"]["codex"]["providers"]["go"];
+    assert_eq!(go["model"], "glm-5.3");
+    assert_eq!(go["model_provider"], "opencode_go"); // untouched default
+                                                     // Arrays replace, they are not merged.
+    home.write("catalog.toml", "[credentials.openrouter]\nsources = [{ env = \"MINE\" }]\n");
+    let data: Value = serde_json::from_str(&home.ok(&["catalog"])).unwrap();
+    assert_eq!(data["credentials"]["openrouter"]["sources"], json!([{"env": "MINE"}]));
+}
+
+#[test]
+fn catalog_reports_its_sources() {
+    let home = Home::new();
+    let out = home.run(&["catalog"]);
+    assert!(out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stderr.trim(), format!("# sources: built-in, {}", home.catalog().display()));
+    assert_eq!(home.ok(&["catalog", "--path"]).trim(), home.catalog().to_string_lossy());
+}
+
+#[test]
+fn catalog_flag_overrides_the_default_path() {
+    let home = Home::new();
+    let other = home.write("other.toml", "[tools.codex.providers.go]\nmodel = \"from-flag\"\n");
+    let out = home.ok(&["--catalog", &other.to_string_lossy(), "catalog"]);
+    let data: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(data["tools"]["codex"]["providers"]["go"]["model"], "from-flag");
+}
+
+#[test]
+fn aliases_and_subscription() {
+    let home = Home::new();
+    assert!(home.ok(&["use", "claude", "sub"]).starts_with("claude: anthropic"));
+    assert!(home.ok(&["use", "codex", "subscription"]).starts_with("codex: openai"));
+    assert!(home.ok(&["use", "kilo", "or"]).starts_with("kilo: openrouter"));
+    assert!(home.ok(&["use", "pi", "opencode-go"]).starts_with("pi: go"));
+    contains(&home.fails(&["use", "codex", "anthropic"]), "unknown provider 'anthropic'");
+}
+
+#[test]
+fn tool_aliases() {
+    let home = Home::new();
+    for (alias, name) in [
+        ("cc", "claude"),
+        ("cx", "codex"),
+        ("oc", "opencode"),
+        ("k", "kilo"),
+        ("h", "hermes"),
+        ("cp", "copilot"),
+    ] {
+        assert!(home.ok(&["use", alias, "sub"]).starts_with(&format!("{name}: ")), "{alias}");
+    }
+    contains(&home.fails(&["use", "nope", "go"]), "unknown tool 'nope'");
+}
+
+#[test]
+fn invalid_user_catalog() {
+    let home = Home::new();
+    home.write("catalog.toml", "not = [valid");
+    contains(&home.fails(&["status"]), "invalid TOML");
+}
+
+#[test]
+fn includes_merge_before_own_keys() {
+    let home = Home::new();
+    home.write(
+        "models.toml",
+        "[tools.codex.providers.go]\nmodel = \"from-include\"\n\
+         [tools.kilo.providers.go]\nmodel = \"opencode-go/from-include\"\n",
+    );
+    home.write(
+        "catalog.toml",
+        "include = [\"models.toml\", \"~/absent.toml\"]\n\
+         [tools.kilo.providers.go]\nmodel = \"opencode-go/own\"\n",
+    );
+    let out = home.run(&["catalog"]);
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["tools"]["codex"]["providers"]["go"]["model"], "from-include");
+    assert_eq!(data["tools"]["kilo"]["providers"]["go"]["model"], "opencode-go/own");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        stderr.trim(),
+        format!("# sources: built-in, {}, {}", home.path("models.toml").display(), home.catalog().display())
+    );
+    let doctor = String::from_utf8(home.run(&["doctor"]).stdout).unwrap();
+    contains(&doctor, &format!("included catalog not found: {}", home.path("absent.toml").display()));
+}
+
+#[test]
+fn include_cycle() {
+    let home = Home::new();
+    home.write("catalog.toml", "include = [\"catalog.toml\"]\n");
+    contains(&home.fails(&["status"]), "cycle");
+}
+
+#[test]
+fn init_writes_a_starter_catalog_once() {
+    let home = Home::new();
+    std::fs::remove_file(home.catalog()).unwrap();
+    let wrote = format!("wrote {}", home.catalog().display());
+    assert_eq!(home.ok(&["init"]).trim(), wrote);
+    contains(&home.read("catalog.toml"), "include = ");
+    let again = home.run(&["init"]);
+    assert_eq!(again.status.code(), Some(1));
+    contains(&String::from_utf8(again.stdout).unwrap(), "already exists");
+    assert_eq!(home.ok(&["init", "--force"]).trim(), wrote);
+}
+
+#[test]
+fn providers_listing() {
+    let home = Home::new();
+    let out = home.ok(&["providers", "codex"]);
+    assert_eq!(out.lines().next(), Some("codex:"));
+    assert!(
+        out.lines()
+            .any(|l| l.split_whitespace().take(3).collect::<Vec<_>>()
+                == ["openai", "gpt-5.4", "(subscription)"])
+    );
+    contains(&out, "aliases: opencode-go, opencode");
+}
+
+// --- credentials -----------------------------------------------------------
+
+#[test]
+fn env_beats_opencode_auth() {
+    let home = Home::new();
+    home.go_key();
+    assert_eq!(
+        home.ok_with(&["key", "opencode-go"], &[("OPENCODE_GO_API_KEY", "from-env")], None),
+        "from-env\n"
+    );
+}
+
+#[test]
+fn opencode_auth_fallback() {
+    let home = Home::new();
+    home.go_key();
+    assert_eq!(home.ok(&["key", "opencode-go"]), "go-secret\n");
+    contains(&home.ok(&["key", "list"]), "from opencode stored credential 'opencode-go'");
+}
+
+#[test]
+fn opencode_2x_account_json() {
+    let home = Home::new();
+    home.write_json(
+        ".local/share/opencode/account.json",
+        json!({
+            "version": 1,
+            "accounts": {
+                "old": {"credential": {"type": "api", "key": "stale"}},
+                "new": {"credential": {"type": "api", "key": "go-2x"}},
+            },
+            "active": {"opencode-go": "new"},
+        }),
+    );
+    assert_eq!(home.ok(&["key", "opencode-go"]), "go-2x\n");
+}
+
+#[test]
+fn file_and_command_sources() {
+    let home = Home::new();
+    home.write("k", "file-key\n");
+    let root = home.root.display();
+    home.write(
+        "catalog.toml",
+        &format!(
+            "[credentials.openrouter]\n\
+             sources = [{{ file = \"{root}/missing\" }}, {{ command = [\"/bin/sh\", \"-c\", \"echo cmd-key\"] }}]\n\
+             [credentials.opencode-go]\n\
+             sources = [{{ file = \"{root}/k\" }}, {{ command = \"echo shell-key\" }}]\n"
+        ),
+    );
+    assert_eq!(home.ok(&["key", "openrouter"]), "cmd-key\n");
+    assert_eq!(home.ok(&["key", "opencode-go"]), "file-key\n");
+    std::fs::remove_file(home.path("k")).unwrap();
+    assert_eq!(home.ok(&["key", "opencode-go"]), "shell-key\n");
+}
+
+#[test]
+fn missing_key_lists_sources() {
+    let home = Home::new();
+    let err = home.fails(&["key", "openrouter"]);
+    contains(&err, "no key found for credential 'openrouter'");
+    contains(&err, "tried: hbridge (");
+    contains(&err, "; env OPENROUTER_API_KEY");
+}
+
+#[test]
+fn unknown_credential() {
+    let home = Home::new();
+    contains(&home.fails(&["key", "nope"]), "unknown credential 'nope'");
+}
+
+#[test]
+fn key_set_list_remove() {
+    let home = Home::new();
+    let out = home.ok_with(&["key", "set", "openrouter"], &[], Some("or-saved-secret-1\n"));
+    contains(&out, "saved openrouter key in hbridge");
+    assert!(!out.contains("or-saved-secret-1"));
+    let saved = home.path(".config/hbridge/keys/openrouter");
+    assert_eq!(std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777, 0o600);
+    let env = [("OPENROUTER_API_KEY", "env-key-1234")];
+    assert_eq!(home.ok_with(&["key", "get", "openrouter"], &env, None), "or-saved-secret-1\n");
+    let listing = home.ok(&["key", "list"]);
+    contains(&listing, "from hbridge");
+    assert!(!listing.contains("or-saved-secret-1"));
+    contains(&home.ok(&["key", "remove", "openrouter"]), "removed openrouter key");
+    assert_eq!(home.ok_with(&["key", "openrouter"], &env, None), "env-key-1234\n");
+    contains(&home.ok(&["key", "remove", "openrouter"]), "no openrouter key saved");
+}
+
+#[test]
+fn malformed_keys_are_rejected_without_echo() {
+    let home = Home::new();
+    for bad in ["short", "has space in it", "quo\"te-key-123", "back\\slash-key"] {
+        let err = home.fails_with(&["key", "set", "openrouter"], &[], Some(&format!("{bad}\n")));
+        contains(&err, "doesn't look like an API key");
+        assert!(!err.contains(bad), "echoed {bad:?}");
+    }
+    assert!(!home.exists(".config/hbridge/keys/openrouter"));
+}
+
+// --- run -------------------------------------------------------------------
+
+#[test]
+fn run_parsing() {
+    let home = Home::new();
+    let env = [("OPENROUTER_API_KEY", "k")];
+    let launch = home.launch_with(&["kilo", "or", "--", "--help"], &env);
+    assert_eq!(args_after_bin(&launch), ["-m", "openrouter/deepseek/deepseek-v4.1-flash", "--help"]);
+    // A first argument that is not a provider belongs to the tool.
+    assert_eq!(args_after_bin(&home.launch(&["kilo", "run", "hello"])), ["run", "hello"]);
+    assert_eq!(args_after_bin(&home.launch(&["kilo", "default", "x"])), ["x"]);
+}
+
+#[test]
+fn run_execs_the_harness() {
+    let home = Home::new();
+    home.fake("codex", "#!/bin/sh\necho \"codex got: $*\"\n");
+    let out = home.run(&["run", "codex", "default", "--", "resume", "--last"]);
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "codex got: resume --last\n");
+}
+
+#[test]
+fn binary_lookup_skips_shims() {
+    let home = Home::new();
+    exe(&home.path("shims/codex"), "#!/bin/sh\n# hbridge-shim\nexec hbridge run codex\n");
+    let path = format!("{}:{}", home.path("shims").display(), home.env["PATH"]);
+    let launch = home.launch_with(&["codex"], &[("PATH", &path)]);
+    assert_eq!(launch.argv[0], home.bin().join("codex").to_string_lossy());
+}
+
+#[test]
+fn missing_harness_binary() {
+    let home = Home::new();
+    std::fs::remove_file(home.bin().join("codex")).unwrap();
+    contains(&home.fails(&["run", "--print", "codex"]), "codex: 'codex' not found on PATH");
+}
+
+// --- status / doctor -------------------------------------------------------
+
+#[test]
+fn use_and_status() {
+    let home = Home::new();
+    assert!(home.ok(&["use", "codex", "or"]).starts_with("codex: openrouter"));
+    assert_eq!(home.status("codex").provider.as_deref(), Some("openrouter"));
+}
+
+#[test]
+fn use_without_provider_prints_status() {
+    let home = Home::new();
+    contains(&home.ok(&["use", "claude"]), "anthropic");
+    contains(&home.ok(&["use", "claude", "status"]), "anthropic");
+}
+
+#[test]
+fn status_table() {
+    let home = Home::new();
+    std::fs::remove_file(home.bin().join("hermes")).unwrap();
+    let out = home.ok(&["status"]);
+    let lines: Vec<&str> = out.lines().collect();
+    let names: Vec<&str> = lines.iter().map(|l| l.split_whitespace().next().unwrap()).collect();
+    assert_eq!(names, ["claude", "codex", "opencode", "kilo", "pi", "hermes", "copilot"]);
+    assert!(lines.contains(&"hermes    -            not installed"), "{out}");
+    assert_eq!(lines[0], "claude    anthropic    default models");
+}
+
+#[test]
+fn doctor_reports_missing_keys() {
+    let home = Home::new();
+    home.ok(&["use", "claude", "go"]);
+    let out = home.run(&["doctor"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    contains(&stdout, "missing  opencode-go");
+    contains(&stdout, "problem  claude uses go");
+}
+
+#[test]
+fn doctor_passes_when_keys_resolve() {
+    let home = Home::new();
+    home.go_key();
+    home.ok(&["use", "claude", "go"]);
+    let out = home.run_with(&["doctor"], &[("OPENROUTER_API_KEY", "or-key-123")], None);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{stdout}");
+    contains(&stdout, "ok       opencode-go (from opencode stored credential 'opencode-go')");
+}
+
+#[test]
+fn version() {
+    let home = Home::new();
+    assert_eq!(home.ok(&["--version"]).trim(), format!("hbridge {VERSION}"));
+}
+
+// --- shims -----------------------------------------------------------------
+
+#[test]
+fn install_and_uninstall_shims() {
+    let home = Home::new();
+    let target = home.path("shim-bin");
+    let t = target.to_string_lossy().into_owned();
+    let out = home.ok(&["install-shims", "--dir", &t, "--wrap"]);
+    assert!(out.starts_with("installed "));
+    contains(&out, &format!("commands in {t}:"));
+    let names: Vec<String> = std::fs::read_dir(&target)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    for name in [
+        "ccuse",
+        "cxuse",
+        "ocuse",
+        "kuse",
+        "piuse",
+        "huse",
+        "cpuse",
+        "claude-go",
+        "claude-or",
+        "claude-openrouter",
+        "codex-openai",
+        "kilo-go",
+        "opencode-or",
+        "pi-or",
+        "claude",
+        "codex",
+        "opencode",
+    ] {
+        assert!(names.contains(&name.to_string()), "missing shim {name}");
+    }
+    assert_eq!(
+        home.read("shim-bin/codex-go"),
+        "#!/bin/sh\n# hbridge-shim\nexec hbridge run codex go -- \"$@\"\n"
+    );
+    assert_eq!(home.read("shim-bin/ccuse"), "#!/bin/sh\n# hbridge-shim\nexec hbridge use claude \"$@\"\n");
+    assert!(home.read("shim-bin/codex").ends_with("exec hbridge run codex default -- \"$@\"\n"));
+    assert_eq!(std::fs::metadata(target.join("ccuse")).unwrap().permissions().mode() & 0o111, 0o111);
+    contains(&out, &format!("note: {t} is not on PATH"));
+
+    home.write("shim-bin/mine", "keep");
+    assert!(home.ok(&["uninstall-shims", "--dir", &t]).starts_with("removed "));
+    let left: Vec<String> = std::fs::read_dir(&target)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["mine"]);
+}
+
+#[test]
+fn install_refuses_to_clobber_foreign_files() {
+    let home = Home::new();
+    home.write("shim-bin/ccuse", "someone else's script");
+    let t = home.path("shim-bin").to_string_lossy().into_owned();
+    contains(&home.fails(&["install-shims", "--dir", &t]), "not written by hbridge");
+    home.ok(&["install-shims", "--dir", &t, "--force"]);
+    contains(&home.read("shim-bin/ccuse"), "hbridge-shim");
+}
+
+#[test]
+fn install_shims_with_explicit_command() {
+    let home = Home::new();
+    let t = home.path("shim-bin").to_string_lossy().into_owned();
+    home.ok(&["install-shims", "--dir", &t, "--command", "/opt/hbridge/bin/hbridge", "codex"]);
+    let mut names: Vec<String> = std::fs::read_dir(home.path("shim-bin"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["codex-go", "codex-openai", "codex-openrouter", "codex-or", "cxuse"]);
+    contains(&home.read("shim-bin/codex-go"), "exec /opt/hbridge/bin/hbridge run codex go");
+}
+
+#[test]
+fn shims_end_to_end() {
+    // A generated shim runs through a real shell and a real hbridge.
+    let home = Home::new();
+    home.write("catalog.toml", &format!("[settings]\nself = \"{BIN}\"\n"));
+    let t = home.path("shim-bin").to_string_lossy().into_owned();
+    home.ok(&["install-shims", "--dir", &t]);
+    let run = |args: &[&str]| {
+        Command::new(home.path("shim-bin/cxuse")).args(args).env_clear().envs(&home.env).output().unwrap()
+    };
+    let out = run(&["go"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    contains(&String::from_utf8(out.stdout).unwrap(), "codex: go");
+    contains(&String::from_utf8(run(&[]).stdout).unwrap(), "go");
+}
+
+#[test]
+fn self_command_defaults_to_this_binary() {
+    // With no settings.self, configs name the running hbridge by path.
+    let home = Home::new();
+    home.write("catalog.toml", "");
+    home.ok(&["use", "claude", "go"]);
+    let helper = home.read_json(".claude/settings.json")["apiKeyHelper"].as_str().unwrap().to_string();
+    assert!(helper.ends_with(" key opencode-go"), "{helper}");
+    contains(&helper, "hbridge");
+}
