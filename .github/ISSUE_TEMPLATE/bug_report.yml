@@ -1,0 +1,24 @@
+name: Bug report
+description: Something hbridge or the desktop app does wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran or clicked, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: hbridge status
+      description: Output of `hbridge status` (and `hbridge doctor` if relevant). It never prints keys.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+      description: "`hbridge --version`, your OS, and the harness versions involved."
+    validations:
+      required: true

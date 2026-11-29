@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-11-29
+
+### Added
+
+- **Harness Bridge desktop app** (`packages.harness-bridge-desktop`,
+  `programs.hbridge.desktop.enable`): a menu bar switch with one sub-menu per
+  harness, the routing page in a native window served from inside the app,
+  and a restart item when Nix installs a newer build. Menu bar only on macOS.
+- **OpenCode** as a harness (`ocuse`, `opencode-go`, `opencode-or`). Its
+  subscription is OpenCode Go. Switches write `model` / `small_model`, reload
+  every folder a running OpenCode 2.x server has loaded, and one-shots pass
+  the model as inline config with `--standalone`.
+- Stored OpenCode keys and logins are also read from 2.x's `account.json`.
+- The routing page warns when it runs an older build than the installed one.
+- `spec/`: an implementation-independent behaviour spec (92 cases) that every
+  build runs.
+
+### Changed
+
+- **Rewritten in Rust**: one native binary with no runtime dependencies.
+  Same commands, catalog, shims and routing page; wrapped launches start
+  about twice as fast. The Python implementation is kept at the
+  `python-final` tag.
+- Provider cards in the routing page grow with their outlet instead of
+  overflowing it, and the snackbar shows above the cards.
+
+### Fixed
+
+- `hbridge ... | head` exits quietly instead of failing on a closed pipe.
+
+## [0.1.0] - 2026-11-28
+
+### Added
+
+- First release (Python): `hbridge use` / `run` / `status` / `key` / `login`
+  for Claude Code, Codex, Kilo, Pi, Hermes and GitHub Copilot CLI across their
+  subscriptions, OpenCode Go and OpenRouter; shims (`ccuse`, `codex-go`, ...);
+  the `hbridge ui` routing page; Nix package and home-manager module.
+
+[Unreleased]: https://github.com/R3-da/harness-bridge/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/R3-da/harness-bridge/compare/python-final...v0.2.0
+[0.1.0]: https://github.com/R3-da/harness-bridge/tree/python-final

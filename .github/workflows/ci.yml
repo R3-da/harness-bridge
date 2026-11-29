@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every tool comes from the project's own dev shell (flake.nix), the same
+# environment `direnv allow` gives a contributor.
+jobs:
+  lint:
+    name: fmt + clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: rustfmt
+        run: nix develop -c cargo fmt --manifest-path rust/Cargo.toml --all --check
+      - name: clippy
+        run: nix develop -c cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: unit tests
+        run: nix develop -c cargo test --manifest-path rust/Cargo.toml -p hbridge
+      - name: build the CLI
+        run: nix develop -c cargo build --manifest-path rust/Cargo.toml -p hbridge
+      - name: behaviour spec
+        run: nix develop -c pytest spec -q
+
+  nix:
+    name: nix flake check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      # Builds both packages (the CLI build runs the unit tests and the spec
+      # again, sandboxed) and the desktop app.
+      - run: nix flake check -L

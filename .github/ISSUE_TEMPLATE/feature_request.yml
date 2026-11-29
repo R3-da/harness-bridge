@@ -1,0 +1,16 @@
+name: Feature request
+description: A harness, provider or behaviour hbridge should support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and why hbridge gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposal
+      description: How you would like it to work (config files the harness reads, commands, UI).

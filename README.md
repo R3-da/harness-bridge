@@ -5,6 +5,12 @@
 <h1 align="center">harness-bridge</h1>
 
 <p align="center">
+  <a href="https://github.com/R3-da/harness-bridge/actions/workflows/ci.yml"><img src="https://github.com/R3-da/harness-bridge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg" alt="macOS and Linux">
+</p>
+
+<p align="center">
   One catalog and one command, <code>hbridge</code>, to point your coding-agent
   harnesses at the provider you want: their own subscription, an
   <strong>OpenCode Go</strong> subscription, or <strong>OpenRouter</strong>.
@@ -156,7 +162,7 @@ ANTHROPIC_DEFAULT_SONNET_MODEL = "kimi-k3"
 ```
 
 Run `hbridge catalog` to see the merged result, and
-[`default_catalog.toml`](src/hbridge/default_catalog.toml) for every key,
+[`default_catalog.toml`](rust/hbridge/assets/default_catalog.toml) for every key,
 with comments.
 
 ### Credentials
@@ -321,35 +327,19 @@ including file's own keys: `include = ["~/dotfiles/hbridge.toml"]`.
 
 ## Development
 
-Every tool the project needs (the Rust toolchain, Python and pytest for the
-spec) comes from the project's own dev shell in `flake.nix`: run
-`direnv allow` once, or prefix commands with `nix develop -c`.
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short: every tool comes from the
+project's dev shell (`direnv allow`, or `nix develop -c ...`), and
 
 ```sh
-cd rust && cargo test                               # unit tests
-HBRIDGE_BIN=rust/target/debug/hbridge pytest spec   # the behaviour spec
-nix flake check                                     # both, as the package builds run them
+cd rust && cargo build && cargo test && cd ..   # build, unit tests
+pytest spec                                     # the behaviour spec
+nix flake check                                 # what CI runs
 ```
 
-`spec/` is an implementation-independent test suite: it drives a real
-`hbridge` binary through its CLI, the files it writes and the routing page's
-HTTP API, with fake harness binaries and a temporary `HOME`, so it never
-touches your real configuration or Keychain. The Rust implementation in
-`rust/` must pass it; so does the original Python implementation in `src/`
-(`pytest spec` with no `HBRIDGE_BIN`), which is kept for now as
-`packages.harness-bridge-python`.
-
-To try changes by hand, run `dev <args>` from the checkout (direnv puts
-`scripts/` on `PATH`). It rebuilds and runs this checkout's Rust code
-(`HBRIDGE_DEV_IMPL=python dev ...` runs the Python one) with every harness config,
-and any key you save, inside `~/.hbridge-sandbox`; `dev --real` uses your real
-configs and `dev --reset` wipes the sandbox.
-
-`scripts/capture_media.py` regenerates the screenshots and the demo GIF in
-`docs/assets/` from a throwaway demo home (see its docstring).
-
-Planned work is tracked in [TODO.md](TODO.md).
+`dev <args>` runs this checkout's hbridge against a sandboxed home.
+Changes are listed in [CHANGELOG.md](CHANGELOG.md); planned work is in
+[TODO.md](TODO.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)
