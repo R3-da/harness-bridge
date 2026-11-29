@@ -22,7 +22,8 @@ rustPlatform.buildRustPackage {
     ];
   };
   cargoRoot = "rust";
-  buildAndTestSubdir = "rust";
+  # Only the CLI crate: the desktop app (rust/desktop) is its own package.
+  buildAndTestSubdir = "rust/hbridge";
   cargoLock.lockFile = ../rust/Cargo.lock;
 
   nativeCheckInputs = [ (python3.withPackages (ps: [ ps.pytest ])) ];
