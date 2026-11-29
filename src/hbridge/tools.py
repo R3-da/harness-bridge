@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -543,7 +544,48 @@ class OpenCode(Tool):
         variants[model] = variants.get(model, "default")
         state["variant"] = variants
         write_json(state_path, state)
+        reloaded = self.reload_running(dict(os.environ))
+        if reloaded:
+            note += f"; reloaded {reloaded} open folder{'s' if reloaded != 1 else ''} in the running server"
         return f"{self.name}: {provider} ({model}, {path}{note})"
+
+    def reload_running(self, env: dict[str, str]) -> int:
+        """Make OpenCode 2.x's background service pick up the new model.
+
+        The service loads config once per project folder and keeps it, so a
+        folder that stays open (an Orca workspace, say) would keep the old
+        model. Reload every folder it has loaded; never start a service.
+        """
+        try:
+            binary = self.binary(env)
+        except HBridgeError:
+            return 0
+
+        def call(*args: str) -> str | None:
+            try:
+                result = subprocess.run(
+                    [binary, *args], capture_output=True, text=True, timeout=15,
+                    stdin=subprocess.DEVNULL, env=env, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            return result.stdout if result.returncode == 0 else None
+
+        if not (call("service", "status") or "").strip().startswith("http"):
+            return 0
+        try:
+            locations = json.loads(call("api", "debug.location.list") or "[]")
+        except ValueError:
+            return 0
+        reloaded = 0
+        for location in locations if isinstance(locations, list) else []:
+            directory = location.get("directory") if isinstance(location, dict) else None
+            if not isinstance(directory, str):
+                continue
+            query = urllib.parse.quote("location[directory]") + "=" + urllib.parse.quote(directory)
+            if call("api", "POST", f"/api/location/reload?{query}") is not None:
+                reloaded += 1
+        return reloaded
 
     def update_state(self, state: dict[str, Any], provider_id: str, model_id: str) -> None:
         """Hook for forks that keep more than the recent list in the state file."""
@@ -621,6 +663,9 @@ class Kilo(OpenCode):
 
     def launch_args(self, provider, env):
         return ["-m", self.models(provider)[0]]
+
+    def reload_running(self, env: dict[str, str]) -> int:
+        return 0
 
 
 # ---------------------------------------------------------------------------

@@ -168,6 +168,31 @@ def test_opencode_switch_updates_config_and_recent(home, catalog):
     assert (status.provider, status.detail) == ("go", "opencode-go/deepseek-v4.1-flash")
 
 
+OPENCODE_SERVICE_FAKE = """#!/bin/sh
+echo "$*" >> "$(dirname "$0")/opencode.calls"
+case "$*" in
+  "service status") echo http://127.0.0.1:4096 ;;
+  "api debug.location.list") echo '[{"directory": "/w/orca space"}, {"directory": "/w/b"}]' ;;
+esac
+"""
+
+
+def test_opencode_switch_reloads_running_service(home, catalog):
+    binary = home / "bin" / "opencode"
+    binary.write_text(OPENCODE_SERVICE_FAKE)
+    message = tools.get(catalog, "opencode").set("openrouter")
+    assert "reloaded 2 open folders in the running server" in message
+    calls = (home / "bin" / "opencode.calls").read_text().splitlines()
+    assert "api POST /api/location/reload?location%5Bdirectory%5D=/w/orca%20space" in calls
+    assert "api POST /api/location/reload?location%5Bdirectory%5D=/w/b" in calls
+
+
+def test_opencode_switch_never_starts_a_service(home, catalog):
+    # The fake opencode prints nothing for `service status` (stopped / 1.x).
+    message = tools.get(catalog, "opencode").set("go")
+    assert "reloaded" not in message
+
+
 def test_opencode_status_prefers_config_over_recent(home, catalog):
     config = home / ".config/opencode/opencode.jsonc"
     config.parent.mkdir(parents=True)

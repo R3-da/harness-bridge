@@ -220,7 +220,11 @@ What each permanent switch edits, and the traps it handles:
   `$XDG_CONFIG_HOME/opencode` (`model`, `small_model`), which OpenCode prefers
   over its recently used models, and moves the model to the top of that list
   in `$XDG_STATE_HOME/opencode/model.json`. Comments are handled as for Kilo.
-  OpenCode 2.x reads these legacy keys and converts them itself. One-shots
+  OpenCode 2.x reads these legacy keys and converts them itself. Its
+  background service loads config once per project folder and keeps it, so
+  a switch also reloads every folder a running service has loaded (an
+  editor or Orca workspace would otherwise keep the old model); it never
+  starts a service. One-shots
   pass the model as inline config (`OPENCODE_CONFIG_CONTENT`), since 2.x has
   no top-level `--model`, and add `--standalone` when the binary has it: a
   2.x session otherwise attaches to the shared background service, which
