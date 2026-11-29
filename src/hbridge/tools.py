@@ -18,9 +18,11 @@ from hbridge.files import (
     atomic_write,
     codex_lines,
     expand,
+    get_top_level,
     jsonc_has_comments,
     parse_toml,
     read_json,
+    remove_top_level,
     set_top_level,
     toml_table,
     toml_value,
@@ -320,6 +322,22 @@ class Claude(Tool):
 class Codex(Tool):
     name = "codex"
 
+    # A provider's `models` list becomes a Codex model catalog file, which
+    # `model_catalog_json` in config.toml points at. The ChatGPT desktop app's
+    # model picker shows that catalog instead of OpenAI's own models, which
+    # another provider cannot serve. Only files named like this are hbridge's.
+    CATALOG_KEY = "model_catalog_json"
+    CATALOG_PREFIX = "hbridge-models-"
+    # Fields that tie a catalog entry to OpenAI's own service; reset on every
+    # entry copied from the bundled template.
+    CATALOG_RESET = {
+        "upgrade": None,
+        "availability_nux": None,
+        "service_tiers": [],
+        "additional_speed_tiers": [],
+        "default_service_tier": None,
+    }
+
     def default_config(self) -> Path:
         base = os.environ.get("CODEX_HOME")
         return (expand(base) if base else expand("~/.codex")) / "config.toml"
@@ -338,19 +356,97 @@ class Codex(Tool):
             table["auth"] = {"command": command[0], "args": command[1:]}
         return model_provider, table
 
+    # -- model catalog ------------------------------------------------------
+
+    def bundled_catalog(self) -> list[dict[str, Any]] | None:
+        """The model catalog shipped with the installed Codex, or None."""
+        binary = which(self.spec.get("binary") or self.name, dict(os.environ))
+        if not binary:
+            return None
+        try:
+            result = subprocess.run(
+                [binary, "debug", "models", "--bundled"], capture_output=True, text=True,
+                timeout=30, stdin=subprocess.DEVNULL, check=False,
+            )
+            models = json.loads(result.stdout)["models"]
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+            return None
+        return models if isinstance(models, list) and models else None
+
+    def catalog_entries(self, provider: str, bundled: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Catalog entries for the provider's `models`, shaped like the bundled ones.
+
+        Codex's required entry fields change between releases, so each entry is
+        a copy of a bundled one (`model_template`, default: the last model the
+        picker lists, the oldest and most generic) with its identity replaced.
+        """
+        spec = self.provider_spec(provider)
+        named: dict[str, str] = {}
+        for item in spec.get("models", []):
+            slug, name = (item, item) if isinstance(item, str) else (item["slug"], item.get("name", item["slug"]))
+            named.setdefault(slug, name)
+        default = spec["model"]
+        wanted = [(default, named.get(default, default))]
+        wanted += [(slug, name) for slug, name in named.items() if slug != default]
+        by_slug = {m.get("slug"): m for m in bundled}
+        template = by_slug.get(spec.get("model_template")) or next(
+            (m for m in reversed(bundled) if m.get("visibility") == "list"), bundled[-1]
+        )
+        label = self.catalog.providers.get(provider, {}).get("label") or provider
+        entries = []
+        for priority, (slug, name) in enumerate(wanted, start=1):
+            entry = json.loads(json.dumps(template))
+            entry.update({k: v for k, v in self.CATALOG_RESET.items() if k in entry})
+            entry.update(
+                slug=slug, display_name=name, description=f"via {label}",
+                priority=priority, visibility="list",
+            )
+            entries.append(entry)
+        return entries
+
+    def catalog_path(self, provider: str) -> Path:
+        return self.config_path().parent / f"{self.CATALOG_PREFIX}{provider}.json"
+
+    def write_catalog(self, provider: str, models: list[dict[str, Any]]) -> str:
+        """Write a catalog file; return its path as config.toml should name it."""
+        path = self.catalog_path(provider)
+        atomic_write(path, json.dumps({"models": models}, indent=1) + "\n")
+        home = expand("~")
+        try:
+            return "~/" + str(path.relative_to(home))  # the same on every machine
+        except ValueError:
+            return str(path)
+
+    def is_hbridge_catalog(self, value: str | None) -> bool:
+        return bool(value) and Path(value).name.startswith(self.CATALOG_PREFIX)
+
+    # -- operations ---------------------------------------------------------
+
     def set(self, provider: str) -> str:
         path = self.config_path()
         spec = self.provider_spec(provider)
         model_provider, table = self.provider_table(provider)
-        lines = set_top_level(
-            codex_lines(path), {"model": spec["model"], "model_provider": model_provider}
-        )
+        lines = codex_lines(path)
+        values = {"model": spec["model"], "model_provider": model_provider}
+        note = ""
+        catalog = None
+        if spec.get("models"):
+            bundled = self.bundled_catalog()
+            if bundled:
+                catalog = self.write_catalog(provider, self.catalog_entries(provider, bundled))
+            else:
+                note = "; model list not written (codex debug models failed)"
+        if catalog:
+            values[self.CATALOG_KEY] = catalog
+        elif self.is_hbridge_catalog(get_top_level(lines, self.CATALOG_KEY)):
+            lines = remove_top_level(lines, [self.CATALOG_KEY])
+        lines = set_top_level(lines, values)
         config = parse_toml(lines, path)
         if table and model_provider not in (config.get("model_providers") or {}):
             lines.append(toml_table(f"model_providers.{model_provider}", table))
         parse_toml(lines, path)
         atomic_write(path, "".join(lines))
-        return f"codex: {provider} ({spec['model']} via {model_provider}, {path})"
+        return f"codex: {provider} ({spec['model']} via {model_provider}, {path}){note}"
 
     def status(self) -> Status:
         path = self.config_path()
@@ -364,9 +460,19 @@ class Codex(Tool):
         model_provider, table = self.provider_table(provider)
         args = ["-c", f"model_provider={model_provider}", "-m", spec["model"]]
         path = self.config_path()
-        existing = parse_toml(codex_lines(path), path).get("model_providers") or {}
+        lines = codex_lines(path)
+        existing = parse_toml(lines, path).get("model_providers") or {}
         if table and model_provider not in existing:
             args[:0] = ["-c", f"model_providers.{model_provider}={toml_value(table)}"]
+        # Keep the picker in step with a one-shot provider: its own list, or
+        # the stock list when config.toml points at another provider's list.
+        current = get_top_level(lines, self.CATALOG_KEY)
+        if spec.get("models") or self.is_hbridge_catalog(current):
+            bundled = self.bundled_catalog()
+            if bundled:
+                models = self.catalog_entries(provider, bundled) if spec.get("models") else bundled
+                catalog = self.write_catalog(provider, models)
+                args[:0] = ["-c", f"{self.CATALOG_KEY}={toml_value(catalog)}"]
         return args
 
 

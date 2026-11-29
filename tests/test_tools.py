@@ -335,3 +335,81 @@ def test_unconfigured_harnesses_say_so(home, catalog):
     assert tools.get(catalog, "kilo").status() == tools.Status(None, tools.NOT_CONFIGURED)
     assert tools.get(catalog, "hermes").status() == tools.Status(None, tools.NOT_CONFIGURED)
     assert tools.get(catalog, "copilot").status() == tools.Status(None, tools.NOT_CONFIGURED)
+
+
+CODEX_BUNDLED = {"models": [
+    {"slug": "gpt-new", "display_name": "New", "visibility": "list", "priority": 1,
+     "upgrade": None, "service_tiers": [{"id": "priority"}], "tool_mode": "code_mode_only"},
+    {"slug": "gpt-old", "display_name": "Old", "visibility": "list", "priority": 2,
+     "upgrade": {"model": "gpt-new"}, "service_tiers": [{"id": "priority"}],
+     "default_service_tier": "priority", "tool_mode": None, "context_window": 272000},
+    {"slug": "hidden", "display_name": "Hidden", "visibility": "hide", "priority": 3},
+]}
+
+
+@pytest.fixture
+def codex_debug(home):
+    """A fake codex whose `debug models --bundled` prints CODEX_BUNDLED."""
+    bundled = home / "bundled.json"
+    bundled.write_text(json.dumps(CODEX_BUNDLED))
+    path = home / "bin/codex"
+    path.write_text(f'#!/bin/sh\n[ "$1 $2 $3" = "debug models --bundled" ] && cat {bundled}\nexit 0\n')
+    return bundled
+
+
+def test_codex_provider_models_become_the_picker_catalog(home, catalog, codex_debug):
+    path = home / ".codex/config.toml"
+    path.write_text(CODEX_CONFIG)
+    codex = tools.get(catalog, "codex")
+
+    codex.set("go")
+    config = tomllib.loads(path.read_text())
+    assert config["model_catalog_json"] == "~/.codex/hbridge-models-go.json"
+    models = json.loads((home / ".codex/hbridge-models-go.json").read_text())["models"]
+    assert models[0]["slug"] == "deepseek-v4.1-flash"  # `model` first
+    assert models[0]["display_name"] == "DeepSeek V4.1 Flash"
+    assert [m["priority"] for m in models] == list(range(1, len(models) + 1))
+    # Shaped like the last listed bundled model, minus OpenAI-only fields.
+    assert models[0]["context_window"] == 272000
+    assert models[0]["upgrade"] is None and models[0]["service_tiers"] == []
+    assert models[0]["default_service_tier"] is None
+    assert models[0]["description"] == "via OpenCode Go"
+
+    codex.set("openrouter")
+    config = tomllib.loads(path.read_text())
+    assert config["model_catalog_json"] == "~/.codex/hbridge-models-openrouter.json"
+    assert path.read_text().count("model_catalog_json") == 1
+
+    codex.set(codex.resolve("sub"))
+    assert "model_catalog_json" not in tomllib.loads(path.read_text())
+    assert "# my comment" in path.read_text()
+
+
+def test_codex_keeps_a_users_own_model_catalog(home, catalog, codex_debug):
+    path = home / ".codex/config.toml"
+    path.write_text('model_catalog_json = "/etc/mine.json"\n' + CODEX_CONFIG)
+    tools.get(catalog, "codex").set("openai")
+    assert tomllib.loads(path.read_text())["model_catalog_json"] == "/etc/mine.json"
+
+
+def test_codex_switch_survives_a_codex_without_catalog_dump(home, catalog):
+    summary = tools.get(catalog, "codex").set("go")
+    assert "model list not written" in summary
+    config = tomllib.loads((home / ".codex/config.toml").read_text())
+    assert config["model_provider"] == "opencode_go"
+    assert "model_catalog_json" not in config
+
+
+def test_codex_one_shot_passes_its_catalog(home, catalog, go_key, codex_debug):
+    argv = tools.get(catalog, "codex").launch("go", ["exec", "hi"]).argv[1:]
+    assert 'model_catalog_json="~/.codex/hbridge-models-go.json"' in argv
+    assert not (home / ".codex/config.toml").exists()
+
+
+def test_codex_one_shot_subscription_restores_stock_catalog(home, catalog, codex_debug):
+    codex = tools.get(catalog, "codex")
+    codex.set("go")
+    argv = codex.launch("openai", ["exec", "hi"]).argv[1:]
+    assert 'model_catalog_json="~/.codex/hbridge-models-openai.json"' in argv
+    stock = json.loads((home / ".codex/hbridge-models-openai.json").read_text())
+    assert stock == CODEX_BUNDLED

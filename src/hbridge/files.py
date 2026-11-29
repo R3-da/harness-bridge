@@ -123,7 +123,7 @@ def write_json(path: Path, value: dict[str, Any]) -> None:
 # --------------------------------------------------------------------------
 
 _SECTION = re.compile(r"^\s*\[")
-_TOP_KEY = re.compile(r"^\s*(model|model_provider)\s*=")
+_TOP_KEY = re.compile(r"^\s*(model|model_provider|model_catalog_json)\s*=")
 
 
 def _outside_strings(lines: list[str]) -> list[bool]:
@@ -210,6 +210,29 @@ def set_top_level(lines: list[str], values: dict[str, str]) -> list[str]:
         block = "".join(f"{key} = {toml_value(values[key])}\n" for key in missing)
         lines.insert(first, block)
     return lines
+
+
+def get_top_level(lines: list[str], key: str) -> str | None:
+    """The raw value of a top-level key handled by set_top_level, if set."""
+    first = _first_section(lines)
+    outside = _outside_strings(lines)
+    for index in range(first):
+        match = _TOP_KEY.match(lines[index]) if outside[index] else None
+        if match and match.group(1) == key:
+            value = tomllib.loads(lines[index]).get(key)
+            return value if isinstance(value, str) else None
+    return None
+
+
+def remove_top_level(lines: list[str], keys: list[str]) -> list[str]:
+    first = _first_section(lines)
+    outside = _outside_strings(lines)
+    kept = []
+    for index, line in enumerate(lines):
+        match = _TOP_KEY.match(line) if index < first and outside[index] else None
+        if not (match and match.group(1) in keys):
+            kept.append(line)
+    return kept
 
 
 def toml_key(key: str) -> str:

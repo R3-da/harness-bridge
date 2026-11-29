@@ -112,7 +112,10 @@ CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = "1"
 # ---------------------------------------------------------------------------
 # Codex: `hbridge use codex <provider>` sets the top-level model and
 # model_provider in config.toml (the ChatGPT desktop app reads that file
-# directly) and adds the [model_providers.*] table if it is missing.
+# directly) and adds the [model_providers.*] table if it is missing. A
+# provider with `models` also gets a model catalog (model_catalog_json), so
+# the desktop app's model picker offers models that provider serves; switching
+# to a provider without `models` restores Codex's own list.
 # ---------------------------------------------------------------------------
 
 [tools.codex]
@@ -132,6 +135,17 @@ model_provider = "openai"
 [tools.codex.providers.go]
 model = "deepseek-v4.1-flash"
 model_provider = "opencode_go"
+# The ChatGPT desktop app's model picker lists these instead of OpenAI's own
+# models (written to a Codex model catalog; `model` always comes first). Each
+# entry is a slug or { slug, name }.
+models = [
+  { slug = "deepseek-v4.1-flash", name = "DeepSeek V4.1 Flash" },
+  { slug = "deepseek-v4-pro", name = "DeepSeek V4 Pro" },
+  { slug = "kimi-k3", name = "Kimi K3" },
+  { slug = "glm-5.3", name = "GLM 5.3" },
+  { slug = "minimax-m3", name = "MiniMax M3" },
+  { slug = "qwen3.8-max", name = "Qwen 3.8 Max" },
+]
 
 [tools.codex.providers.go.provider_table]
 name = "OpenCode Go"
@@ -141,6 +155,10 @@ wire_api = "responses"
 [tools.codex.providers.openrouter]
 model = "deepseek/deepseek-v4.1-flash"
 model_provider = "openrouter"
+models = [
+  { slug = "deepseek/deepseek-v4.1-flash", name = "DeepSeek V4.1 Flash" },
+  { slug = "minimax/minimax-m3", name = "MiniMax M3" },
+]
 
 [tools.codex.providers.openrouter.provider_table]
 name = "OpenRouter"

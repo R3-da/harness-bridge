@@ -208,6 +208,13 @@ What each permanent switch edits, and the traps it handles:
   subscription. One-shots pass `-c`/`-m` before any subcommand; Codex
   requires that order. The desktop app sometimes writes a second top-level
   `model` pair; hbridge removes it.
+  A provider's `models` list (slugs, or `{ slug, name }`) is written to
+  `hbridge-models-<provider>.json` next to `config.toml`, and
+  `model_catalog_json` points at it. Without it the ChatGPT desktop app's
+  model picker only offers OpenAI's models, which another provider rejects.
+  Each entry copies the shape of a model from `codex debug models --bundled`,
+  so it keeps working across Codex releases. Switching to a provider without
+  `models` removes the line; a `model_catalog_json` of your own is kept.
 - **Kilo**. Edits `kilo.jsonc` (or `kilo.json`) under `$XDG_CONFIG_HOME/kilo`
   (`model`, `small_model`) and the active model in
   `$XDG_STATE_HOME/kilo/model.json`, which Kilo prefers over the config. A
