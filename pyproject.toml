@@ -33,3 +33,8 @@ hbridge = ["default_catalog.toml", "ui.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.pytest.ini_options]
+# The package's own unit tests. The implementation-independent spec in spec/
+# runs separately, against any binary: HBRIDGE_BIN=... pytest spec
+testpaths = ["tests"]

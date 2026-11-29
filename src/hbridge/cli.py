@@ -105,7 +105,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             provider, passthrough = None, [provider_name, *passthrough]
     launch = tool.launch(provider, passthrough)
     if args.print:
-        print(json.dumps({"argv": launch.argv}, indent=2))
+        # What the launch would exec: argv, plus the variables it sets or
+        # removes relative to this process's environment (for tests).
+        inherited = dict(os.environ)
+        env = {k: v for k, v in launch.env.items() if inherited.get(k) != v}
+        unset = sorted(k for k in inherited if k not in launch.env)
+        print(json.dumps({"argv": launch.argv, "env": env, "unset": unset}, indent=2))
         return 0
     os.execve(launch.argv[0], launch.argv, launch.env)
     return 127  # pragma: no cover
