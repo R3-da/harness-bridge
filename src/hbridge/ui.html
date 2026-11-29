@@ -439,6 +439,7 @@ function outletSvg(edgeX, points, stroke) {
 
 // Where each plug is drawn right now; plugs glide toward where they belong.
 const shown = new Map();     // tool id -> {x, y, angle}
+const order = new Map();     // provider id -> tool ids, in socket order
 let frame = 0;
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -446,28 +447,29 @@ function drawLinks() {
   if (!state) return;
   const svg = $("links");
   const dragging = drag?.moved ? drag.tool : null;
-  const plugged = new Map();   // provider id -> tool ids (null = a reserved empty socket)
-
+  // Which provider each plug belongs in right now. A held plug still owns its
+  // old socket (drawn empty) and, while it hovers a provider, that one too.
+  const wanted = new Map();    // provider id -> Set of tool ids
+  const add = (provider, id) => {
+    if (!provider || !document.querySelector(`.provider[data-provider="${provider}"]`)) return;
+    if (!wanted.has(provider)) wanted.set(provider, new Set());
+    wanted.get(provider).add(id);
+  };
   for (const tool of state.tools) {
     if (!tool.installed) continue;
-    let target = pending && pending.tool === tool.id ? pending.provider : tool.provider;
-    if (tool.id === dragging) {
-      // Keep the socket it came from, so the other plugs in that outlet stay put.
-      if (target && drag.over !== target) {
-        if (!plugged.has(target)) plugged.set(target, []);
-        plugged.get(target).push(null);
-      }
-      if (drag.over && drag.over !== target) {
-        if (!plugged.has(drag.over)) plugged.set(drag.over, []);
-        plugged.get(drag.over).push(tool.id);  // the next free socket
-        continue;
-      }
-      if (!drag.over) continue;
-    }
-    if (target && document.querySelector(`.provider[data-provider="${target}"]`)) {
-      if (!plugged.has(target)) plugged.set(target, []);
-      plugged.get(target).push(tool.id);
-    }
+    add(pending && pending.tool === tool.id ? pending.provider : tool.provider, tool.id);
+    if (tool.id === dragging) add(drag.over, tool.id);
+  }
+  // Sockets keep their order: plugs already in stay put, a new plug takes the
+  // next free socket and keeps it after the switch is written.
+  const plugged = new Map();
+  for (const provider of state.providers) {
+    const ids = wanted.get(provider.id) || new Set();
+    const list = (order.get(provider.id) || []).filter((id) => ids.has(id));
+    for (const id of ids) if (!list.includes(id)) list.push(id);
+    order.set(provider.id, list);
+    plugged.set(provider.id, list.map((id) =>
+      id === dragging && drag.over !== provider.id ? null : id));   // null = reserved, empty
   }
 
   const socketOf = new Map();
