@@ -40,6 +40,14 @@ if ! head -n 1 "$sandbox_catalog" 2>/dev/null | grep -qxF "$marker"; then
     echo "# Sandbox-only overrides go below."
   } > "$sandbox_catalog"
 fi
+# macOS finds the login keychain through $HOME. Without this link, harness
+# logins (Claude Code keeps its OAuth token in the Keychain) fail with
+# "Keychain Not Found". Claude Code names its entry after CLAUDE_CONFIG_DIR,
+# so a sandbox login gets its own item and never replaces your real one.
+if [ "$(uname)" = Darwin ] && [ ! -e "$sandbox/Library/Keychains" ]; then
+  mkdir -p "$sandbox/Library"
+  ln -s "$HOME/Library/Keychains" "$sandbox/Library/Keychains"
+fi
 export HOME="$sandbox"
 export XDG_CONFIG_HOME="$sandbox/.config"
 export XDG_STATE_HOME="$sandbox/.local/state"

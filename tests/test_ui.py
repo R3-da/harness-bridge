@@ -158,7 +158,7 @@ def test_login_starts_the_harness_login(server, home):
     assert data["message"] == "https://auth.example.test/login?x=1"
     codex = next(t for t in data["state"]["tools"] if t["id"] == "codex")
     assert codex["login"]["running"] is True and codex["login"]["command"] == "codex login"
-    server.logins["codex"].kill()
+    server.logins["codex"].process.kill()
 
 
 def test_login_that_needs_a_terminal_says_so(server, home):
@@ -169,3 +169,22 @@ def test_login_that_needs_a_terminal_says_so(server, home):
     status, body = request(server, "POST", "/api/login", body={"tool": "codex"})
     assert status == 422
     assert "codex login" in json.loads(body)["error"]
+
+
+def test_login_that_fails_later_reports_why(server, home):
+    import stat
+    import time
+    fake = home / "bin" / "codex"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1 $2" = "login status" ]; then echo "Not logged in"; exit 1; fi\n'
+        'echo "Open https://auth.example.test/x"; sleep 3.5; echo "A keychain cannot be found"; exit 1\n'
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    status, _ = request(server, "POST", "/api/login", body={"tool": "codex"})
+    assert status == 200
+    time.sleep(1.5)
+    status, body = request(server, "GET", "/api/state")
+    codex = next(t for t in json.loads(body)["tools"] if t["id"] == "codex")
+    assert codex["login"]["running"] is False
+    assert "keychain cannot be found" in codex["login"]["error"]

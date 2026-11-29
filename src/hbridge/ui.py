@@ -115,12 +115,17 @@ def cached_status(tool: tools.Tool) -> Any:
     return status
 
 
-def build_state(catalog: Catalog, logins: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_state(
+    catalog: Catalog, logins: dict[str, Any] | None = None, login_errors: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Everything the page draws. Contains no secrets."""
     logins = {} if logins is None else logins
-    # A login that just finished: forget it and re-check that harness's status.
-    for name in [n for n, process in logins.items() if process.poll() is not None]:
-        del logins[name]
+    login_errors = {} if login_errors is None else login_errors
+    # A login that just finished: forget it, keep why it failed, re-check status.
+    for name in [n for n, login in logins.items() if login.poll() is not None]:
+        login = logins.pop(name)
+        if login.poll() != 0:
+            login_errors[name] = login.failure()
         _login_cache.pop(name, None)
     store = keystore.describe()
     providers = []
@@ -189,6 +194,7 @@ def build_state(catalog: Catalog, logins: dict[str, Any] | None = None) -> dict[
                 "logged_in": logged_in,
                 "checking": checking,
                 "running": running,
+                "error": None if running or logged_in else login_errors.get(name),
             }
         if binary is not None:
             try:
@@ -210,6 +216,28 @@ def build_state(catalog: Catalog, logins: dict[str, Any] | None = None) -> dict[
     }
 
 
+class Login:
+    """A harness login running in the background, with its captured output."""
+
+    def __init__(self, argv: list[str]):
+        self.log = tempfile.TemporaryFile()
+        self.process = subprocess.Popen(
+            argv, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+    def poll(self) -> int | None:
+        return self.process.poll()
+
+    def output(self) -> str:
+        self.log.seek(0)
+        return self.log.read(64 * 1024).decode("utf-8", "replace")
+
+    def failure(self) -> str:
+        lines = [line.strip() for line in self.output().splitlines() if line.strip()]
+        return " ".join(lines[-2:])[:300] or f"exited with code {self.poll()}"
+
+
 class UIServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -218,7 +246,8 @@ class UIServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(24)
         self.catalog_path = catalog_path
         self.lock = threading.Lock()
-        self.logins: dict[str, subprocess.Popen[bytes]] = {}
+        self.logins: dict[str, Login] = {}
+        self.login_errors: dict[str, str] = {}
 
     @property
     def url(self) -> str:
@@ -276,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._guard():
                 return
             try:
-                self._json(HTTPStatus.OK, build_state(self.server.catalog(), self.server.logins))
+                self._json(HTTPStatus.OK, build_state(self.server.catalog(), self.server.logins, self.server.login_errors))
             except HBridgeError as error:
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(error)})
         else:
@@ -319,7 +348,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 catalog = self.server.catalog()
                 message = handler(catalog, request)
-                state = build_state(catalog, self.server.logins)
+                state = build_state(catalog, self.server.logins, self.server.login_errors)
             except HBridgeError as error:
                 self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(error)})
                 return
@@ -364,25 +393,19 @@ class Handler(BaseHTTPRequestHandler):
         running = self.server.logins.get(tool.name)
         if running is not None and running.poll() is None:
             return "login already in progress"
-        log = tempfile.TemporaryFile()
-        process = subprocess.Popen(
-            argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        self.server.logins[tool.name] = process
+        login = Login(argv)
+        self.server.logins[tool.name] = login
+        self.server.login_errors.pop(tool.name, None)
         _login_cache.pop(tool.name, None)
         try:
-            code = process.wait(timeout=3)
+            code = login.process.wait(timeout=3)
         except subprocess.TimeoutExpired:
             code = None
-        log.seek(0)
-        output = log.read(64 * 1024).decode("utf-8", "replace")
+        output = login.output()
         command = shlex.join([Path(argv[0]).name, *argv[1:]])
         if code not in (None, 0):
-            tail = " ".join(output.strip().splitlines()[-2:])[:300]
-            raise HBridgeError(
-                f"`{command}` needs a terminal here: run it yourself" + (f" ({tail})" if tail else "")
-            )
+            del self.server.logins[tool.name]
+            raise HBridgeError(f"`{command}` failed here, try it in a terminal ({login.failure()})")
         urls = re.findall(r"https://[^\s'\"<>]+", output)
         return urls[0] if urls else ""
 

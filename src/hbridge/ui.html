@@ -375,7 +375,7 @@ function accessRows(provider) {
   // A subscription: each harness signs in with its own login.
   const tools = state.tools.filter((t) => t.installed && t.subscription === provider.id && t.login);
   for (const tool of tools) {
-    const { logged_in: ok, running, checking } = tool.login;
+    const { logged_in: ok, running, checking, error } = tool.login;
     const status = running ? el("span", { class: "state" }, "finish in your browser…")
       : checking ? el("span", { class: "state" }, "checking…")
       : ok === true ? el("span", { class: "state ok" }, "✓ logged in")
@@ -387,6 +387,8 @@ function accessRows(provider) {
       running ? null : el("button", { class: "act" + (ok === false ? " primary" : ""), type: "button",
         title: tool.login.command, onclick: () => login(tool) }, ok === true ? "Log in again" : "Log in"),
     ));
+    if (error) rows.push(el("div", { class: "row" }, el("span", { class: "tried mono", style: "color:var(--warn)" },
+      `last login failed: ${error}. Try \`${tool.login.command}\` in a terminal.`)));
   }
   if (!rows.length) rows.push(el("div", { class: "row" }, el("span", { class: "state" }, "No key needed")));
   return rows;
