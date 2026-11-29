@@ -30,8 +30,8 @@ $ kilo-or             # one Kilo session on OpenRouter; config untouched
 ```
 
 Supported harnesses: **Claude Code**, **Codex** (CLI, TUI and the ChatGPT
-desktop app), **OpenCode**, **Kilo**, **Pi**, **Hermes** and **GitHub Copilot CLI**. No dependencies beyond
-Python 3.11+.
+desktop app), **OpenCode**, **Kilo**, **Pi**, **Hermes** and **GitHub Copilot CLI**. One small
+native binary (Rust), no runtime dependencies.
 
 ## Why
 
@@ -45,7 +45,7 @@ hbridge handles all of that from one catalog.
 ## Install
 
 ```sh
-uv tool install git+https://github.com/R3-da/harness-bridge   # or: pipx install git+...
+cargo install --git https://github.com/R3-da/harness-bridge hbridge
 hbridge install-shims        # optional: ccuse, cxuse, claude-go, codex-or, ...
 hbridge doctor               # check binaries, configs and keys
 ```
@@ -132,8 +132,8 @@ that starts the harness's own login (`claude auth login`, `codex login`,
 `copilot login`) so you finish it in your browser. If a login needs a
 terminal, the page says so and names the command to run.
 
-The page is served by Python's standard library on `127.0.0.1` only. It
-needs no extra installs. Every request must carry the random token in the
+The page is served by hbridge itself on `127.0.0.1` only. It needs no
+extra installs. Every request must carry the random token in the
 URL that `hbridge ui` prints, and requests whose `Host` is not the loopback
 address are refused. Keys never reach the page; it only learns whether one
 was found and from which source. Use `--no-open` to print the URL without
@@ -302,15 +302,27 @@ including file's own keys: `include = ["~/dotfiles/hbridge.toml"]`.
 
 ## Development
 
+Every tool the project needs (the Rust toolchain, Python and pytest for the
+spec) comes from the project's own dev shell in `flake.nix`: run
+`direnv allow` once, or prefix commands with `nix develop -c`.
+
 ```sh
-uv run --with pytest python -m pytest      # or: nix flake check
+cd rust && cargo test                               # unit tests
+HBRIDGE_BIN=rust/target/debug/hbridge pytest spec   # the behaviour spec
+nix flake check                                     # both, as the package builds run them
 ```
 
-The tests use fake harness binaries and a temporary `HOME`; they never touch
-your real configuration or Keychain.
+`spec/` is an implementation-independent test suite: it drives a real
+`hbridge` binary through its CLI, the files it writes and the routing page's
+HTTP API, with fake harness binaries and a temporary `HOME`, so it never
+touches your real configuration or Keychain. The Rust implementation in
+`rust/` must pass it; so does the original Python implementation in `src/`
+(`pytest spec` with no `HBRIDGE_BIN`), which is kept for now as
+`packages.harness-bridge-python`.
 
 To try changes by hand, run `dev <args>` from the checkout (direnv puts
-`scripts/` on `PATH`). It runs this checkout's code with every harness config,
+`scripts/` on `PATH`). It rebuilds and runs this checkout's Rust code
+(`HBRIDGE_DEV_IMPL=python dev ...` runs the Python one) with every harness config,
 and any key you save, inside `~/.hbridge-sandbox`; `dev --real` uses your real
 configs and `dev --reset` wipes the sandbox.
 

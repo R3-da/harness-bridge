@@ -154,7 +154,10 @@ def home(tmp_path) -> Home:
         Path(value).mkdir(parents=True, exist_ok=True)
     env = {k: os.environ[k] for k in PASSTHROUGH if k in os.environ}
     env.update({k: str(v) for k, v in dirs.items()})
-    env["PATH"] = f"{h.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    # Basic tools (sh, cat, sleep) for the fake harnesses; a sandboxed build
+    # without /usr/bin passes its own in HBRIDGE_SPEC_PATH.
+    extra = os.environ.get("HBRIDGE_SPEC_PATH", "")
+    env["PATH"] = os.pathsep.join(p for p in [str(h.bin), extra, "/usr/bin", "/bin"] if p)
     env["HBRIDGE_CATALOG"] = str(h.catalog)
     env["HBRIDGE_KEYSTORE"] = "file"  # never the real Keychain
     if not os.environ.get("HBRIDGE_BIN"):

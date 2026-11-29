@@ -16,7 +16,10 @@
     in
     {
       packages = forAll (pkgs: rec {
-        harness-bridge = pkgs.callPackage ./nix/package.nix { };
+        # The Rust implementation. Its build runs the spec suite (spec/).
+        harness-bridge = pkgs.callPackage ./nix/package-rust.nix { };
+        # The original Python implementation, kept while the Rust one beds in.
+        harness-bridge-python = pkgs.callPackage ./nix/package.nix { };
         default = harness-bridge;
       });
 
@@ -39,13 +42,14 @@
         };
       });
 
-      # The package build runs the test suite.
+      # Both package builds run their tests; the Rust one also runs spec/.
       checks = forAll (pkgs: {
         harness-bridge = self.packages.${pkgs.stdenv.hostPlatform.system}.harness-bridge;
+        harness-bridge-python = self.packages.${pkgs.stdenv.hostPlatform.system}.harness-bridge-python;
       });
 
       overlays.default = final: _prev: {
-        harness-bridge = final.callPackage ./nix/package.nix { };
+        harness-bridge = final.callPackage ./nix/package-rust.nix { };
       };
 
       homeManagerModules.default = import ./nix/hm-module.nix self;

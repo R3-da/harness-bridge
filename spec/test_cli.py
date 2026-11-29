@@ -180,7 +180,7 @@ def test_run_execs_the_harness(home: Home):
 
 def test_binary_lookup_skips_shims(home: Home):
     shim = exe(home.path("shims/codex"), "#!/bin/sh\n# hbridge-shim\nexec hbridge run codex\n")
-    env = {"PATH": f"{shim.parent}{os.pathsep}{home.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"}
+    env = {"PATH": f"{shim.parent}{os.pathsep}{home.env['PATH']}"}
     assert home.launch("codex", env=env)["argv"][0] == str(home.bin / "codex")
 
 
