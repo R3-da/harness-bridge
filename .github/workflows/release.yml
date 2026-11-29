@@ -144,9 +144,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # GitHub rewrites spaces in asset names, which would break SHA256SUMS.
       - name: checksums
         working-directory: dist
-        run: sha256sum * | tee SHA256SUMS
+        run: |
+          for f in *' '*; do [ -e "$f" ] && mv "$f" "${f// /-}"; done
+          sha256sum * | tee SHA256SUMS
       - name: create the release if needed
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi

@@ -57,6 +57,17 @@ hbridge handles all of that from one catalog.
 
 ## Install
 
+**Download** from [Releases](https://github.com/R3-da/harness-bridge/releases)
+(macOS and Linux, x86_64 and arm64):
+
+- **CLI:** `hbridge-<version>-<platform>.tar.gz` holds one static binary; put
+  `hbridge` on your `PATH`.
+- **Desktop app:** `.dmg` (macOS), `.deb`, `.rpm` or `.AppImage` (Linux).
+  The macOS app isn't notarized yet: after copying it to Applications, run
+  `xattr -dr com.apple.quarantine "/Applications/Harness Bridge.app"` once.
+
+**Or build** with Cargo:
+
 ```sh
 cargo install --git https://github.com/R3-da/harness-bridge hbridge
 hbridge install-shims        # optional: ccuse, cxuse, claude-go, codex-or, ...
