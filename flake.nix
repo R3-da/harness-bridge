@@ -20,6 +20,25 @@
         default = harness-bridge;
       });
 
+      # Everything the project needs to build and test comes from here, not
+      # from the host: `direnv allow` (see .envrc) or `nix develop`.
+      devShells = forAll (pkgs: {
+        default = pkgs.mkShell {
+          packages = with pkgs; [
+            # Rust engine (rust/)
+            cargo
+            rustc
+            clippy
+            rustfmt
+            rust-analyzer
+            # Python reference implementation and the shared spec tests
+            (python3.withPackages (ps: [ ps.pytest ]))
+          ];
+          # rust-analyzer finds the standard library sources here.
+          RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+        };
+      });
+
       # The package build runs the test suite.
       checks = forAll (pkgs: {
         harness-bridge = self.packages.${pkgs.stdenv.hostPlatform.system}.harness-bridge;

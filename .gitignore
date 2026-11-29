@@ -8,3 +8,5 @@ result
 result-*
 uv.lock
 .DS_Store
+.direnv/
+rust/target/
