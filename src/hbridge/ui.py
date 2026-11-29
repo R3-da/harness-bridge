@@ -53,10 +53,12 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
         credential = spec.get("credential")
         key_source = None
         has_key = None
+        key_tried: list[str] = []
         if credential:
             key, tried = credentials.resolve(catalog, credential)
             has_key = key is not None
             key_source = tried[-1] if key is not None else None
+            key_tried = [display(t) or t for t in tried]
         providers.append(
             {
                 "id": name,
@@ -65,6 +67,7 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
                 "credential": credential,
                 "has_key": has_key,
                 "key_source": display(key_source),
+                "key_tried": key_tried,
             }
         )
 
@@ -78,6 +81,10 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
             "installed": binary is not None,
             "binary": display(binary),
             "config": display(str(tool.config_path())),
+            "files": [
+                {"label": label, "path": display(str(path)), "exists": path.exists()}
+                for label, path in tool.files()
+            ],
             "subscription": tool.spec.get("subscription"),
             "supported": list(catalog.tool_providers(name)),
             "models": {
@@ -107,6 +114,8 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
     return {
         "version": __version__,
         "catalog": [display(source) for source in catalog.sources],
+        "catalog_missing": [display(source) for source in catalog.missing],
+        "home": str(Path.home()),
         "providers": providers,
         "tools": harnesses,
     }

@@ -93,6 +93,10 @@ class Tool:
         configured = self.spec.get("config")
         return expand(configured) if configured else self.default_config()
 
+    def files(self) -> list[tuple[str, Path]]:
+        """The files this harness reads or hbridge writes, for display."""
+        return [("config", self.config_path())]
+
     def provider_spec(self, provider: str) -> dict[str, Any]:
         return self.catalog.tool_providers(self.name)[provider]
 
@@ -351,6 +355,9 @@ class Kilo(Tool):
                 return directory / name
         return directory / "kilo.jsonc"
 
+    def files(self) -> list[tuple[str, Path]]:
+        return [*super().files(), ("model state", self.state_path())]
+
     def state_path(self) -> Path:
         configured = self.spec.get("state")
         if configured:
@@ -537,6 +544,9 @@ class Copilot(Tool):
 
     def default_config(self) -> Path:
         return self.home() / "settings.json"
+
+    def files(self) -> list[tuple[str, Path]]:
+        return [*super().files(), ("BYOK providers", self.providers_path())]
 
     def providers_path(self) -> Path:
         configured = self.spec.get("providers_config") or os.environ.get("COPILOT_PROVIDERS_CONFIG")

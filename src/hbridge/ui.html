@@ -149,6 +149,14 @@ button.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
 .detail th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; border-top: none; }
 .detail td.model { color: var(--muted); overflow-wrap: anywhere; }
 .hint { color: var(--muted); font-size: 13px; margin-top: 14px; }
+.paths { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0 0 12px; font-size: 13px; }
+.paths dt { color: var(--muted); }
+.paths dd { margin: 0; overflow-wrap: anywhere; }
+.paths .absent { color: var(--muted); font-style: italic; }
+.paths .absent::after { content: " (not created yet)"; font-family: inherit; }
+.where { margin-top: 18px; color: var(--muted); font-size: 12.5px; }
+.where .paths { font-size: 12.5px; }
+.key .tried { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
 
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px);
@@ -184,6 +192,7 @@ button.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
     <section class="col col-providers" aria-label="Providers"><h2>Providers</h2><div class="col" id="providers"></div></section>
   </div>
   <div id="detail"></div>
+  <div id="where" class="where"></div>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
@@ -244,6 +253,7 @@ function render() {
   tools.replaceChildren(...state.tools.map(toolCard));
   providers.replaceChildren(...state.providers.map(providerCard));
   renderDetail();
+  renderWhere();
   markTargets();
   drawLinks();
 }
@@ -291,7 +301,8 @@ function providerCard(provider) {
   let key;
   if (!provider.credential) key = el("div", { class: "key" }, "No key needed");
   else if (provider.has_key) key = el("div", { class: "key" }, "✓ key from ", el("span", { class: "mono" }, provider.key_source));
-  else key = el("div", { class: "key bad" }, `⚠ no key found for “${provider.credential}”`);
+  else key = el("div", { class: "key bad" }, `⚠ no key found for “${provider.credential}”`,
+    provider.key_tried.length ? el("span", { class: "tried mono" }, "checked: " + provider.key_tried.join("; ")) : null);
   return el("button", {
     class: "card provider",
     type: "button",
@@ -306,6 +317,21 @@ function providerCard(provider) {
     key,
     linked.length ? el("div", { class: "linked" }, linked.map((t) => el("span", { class: "chip" }, t.label))) : null,
   );
+}
+
+function pathList(entries) {
+  return el("dl", { class: "paths" }, entries.flatMap(([label, path, exists]) => [
+    el("dt", {}, label),
+    el("dd", { class: "mono" + (exists ? "" : " absent") }, path),
+  ]));
+}
+
+function renderWhere() {
+  const entries = state.catalog.map((source, i) =>
+    [i === 0 ? "catalog" : "", source, true]);
+  for (const missing of state.catalog_missing || []) entries.push(["", missing, false]);
+  entries.push(["~ means", state.home, true]);
+  $("where").replaceChildren(pathList(entries));
 }
 
 function renderDetail() {
@@ -329,7 +355,8 @@ function renderDetail() {
   });
   detail.replaceChildren(el("div", { class: "detail" },
     el("h3", {}, `${tool.label}: pick a provider`),
-    el("p", {}, "Config file: ", el("span", { class: "mono" }, tool.config)),
+    pathList([["binary", tool.binary || "not found on PATH", !!tool.binary],
+      ...tool.files.map((f) => [f.label, f.path, f.exists])]),
     el("div", { class: "table-wrap" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Provider"), el("th", {}, "Model"), el("th", {}, "Switch"), el("th", {}, "One run only"))),
       el("tbody", {}, rows))),

@@ -97,3 +97,15 @@ def test_paths_are_shown_relative_to_home(home):
     codex = next(t for t in state["tools"] if t["id"] == "codex")
     assert codex["config"] == "~/.codex/config.toml"
     assert codex["binary"] == "~/bin/codex"
+
+
+def test_state_lists_files_and_key_lookup(home):
+    state = ui.build_state(Catalog.load())
+    by_id = {t["id"]: t for t in state["tools"]}
+    kilo_files = {f["label"]: f for f in by_id["kilo"]["files"]}
+    assert set(kilo_files) == {"config", "model state"}
+    assert kilo_files["model state"]["path"] == "~/.local/state/kilo/model.json"
+    assert kilo_files["model state"]["exists"] is False
+    go = next(p for p in state["providers"] if p["id"] == "go")
+    assert go["has_key"] is False and go["key_tried"]
+    assert state["home"] == str(home)
