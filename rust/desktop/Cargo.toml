@@ -15,5 +15,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 hbridge = { path = "../hbridge" }
+libc = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }

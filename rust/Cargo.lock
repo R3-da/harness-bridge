@@ -1195,6 +1195,7 @@ name = "hbridge-desktop"
 version = "0.1.0"
 dependencies = [
  "hbridge",
+ "libc",
  "serde_json",
  "tauri",
  "tauri-build",

@@ -263,6 +263,10 @@ fn print_menu() {
 
 fn main() {
     if std::env::args().any(|a| a == "--print-menu") {
+        // Exit quietly when piped into `head`, instead of panicking.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
         print_menu();
         return;
     }
