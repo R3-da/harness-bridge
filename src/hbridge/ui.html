@@ -82,14 +82,21 @@ main { max-width: 1040px; margin: 0 auto; padding: 16px 24px 48px; }
   font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
   color: var(--muted); margin: 0 0 2px; font-weight: 600;
 }
-svg.links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
-svg.links path { fill: none; stroke-width: 2.5; stroke-linecap: round; transition: opacity .15s, stroke-width .15s; }
-svg.links path.dim { opacity: .18; }
-svg.links path.hot { stroke-width: 4; }
-svg.links path.pending { stroke-dasharray: 6 6; animation: dash .6s linear infinite; }
-svg.links path.drag { stroke-dasharray: 2 7; stroke-width: 3; }
-@keyframes dash { to { stroke-dashoffset: -12; } }
-@media (prefers-reduced-motion: reduce) { svg.links path.pending { animation: none; } }
+svg.links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+svg.links .cable { transition: opacity .15s; }
+svg.links .cord { fill: none; stroke-width: 4; stroke-linecap: round; transition: stroke-width .15s; }
+svg.links .plug { pointer-events: auto; cursor: grab; }
+svg.links .plug .body { stroke: color-mix(in srgb, #000 22%, transparent); stroke-width: 1; }
+svg.links .plug .grip { stroke: color-mix(in srgb, #fff 45%, transparent); stroke-width: 1.2; stroke-linecap: round; }
+svg.links .plug .prong { fill: #a8a29e; }
+svg.links .cable.dim { opacity: .18; }
+svg.links .cable.hot .cord { stroke-width: 5.5; }
+svg.links .cable.pending .cord { stroke-dasharray: 7 6; animation: dash .6s linear infinite; }
+svg.links .cable.loose .cord, svg.links .cable.loose .body { opacity: .75; }
+svg.links .cable.drag .plug { pointer-events: none; }
+body.plugging, body.plugging * { cursor: grabbing !important; }
+@keyframes dash { to { stroke-dashoffset: -13; } }
+@media (prefers-reduced-motion: reduce) { svg.links .cable.pending .cord { animation: none; } }
 
 .card {
   position: relative;
@@ -119,12 +126,24 @@ button.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
 }
 .chip.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
 .chip.ok { color: var(--ok); }
-.port {
-  position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px;
-  border-radius: 50%; background: var(--surface); border: 2.5px solid var(--c-other);
+.port { position: absolute; top: 50%; }
+/* Where the cord leaves the harness: a small strain-relief boot. */
+.tool .port {
+  right: -6px; width: 8px; height: 14px; margin-top: -7px; border-radius: 3px;
+  background: var(--surface-2); border: 1.5px solid var(--border);
 }
-.tool .port { right: -8px; }
-.provider .port { left: -8px; }
+/* A wall outlet: faceplate with two slots. */
+.provider .port {
+  left: -13px; width: 22px; height: 30px; margin-top: -15px; border-radius: 6px;
+  background: var(--surface-2); border: 1.5px solid var(--c-other);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12);
+}
+.provider .port::before, .provider .port::after {
+  content: ""; position: absolute; left: 4px; width: 9px; height: 3px; border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 70%, transparent);
+}
+.provider .port::before { top: 9px; }
+.provider .port::after { top: 15px; }
 .tool.missing { opacity: .45; box-shadow: none; cursor: not-allowed; background: var(--surface-2); }
 .tool.missing .port { display: none; }
 .tool.selected { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent); }
@@ -180,7 +199,7 @@ button.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
 <header>
   <div>
     <h1 class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><defs><linearGradient id="logo-link" x1="18" y1="27" x2="46" y2="37" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#c96442"/><stop offset="0.5" stop-color="#2563eb"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs><rect x="7" y="8" width="11" height="48" rx="5.5" fill="#c96442"/><rect x="46" y="8" width="11" height="48" rx="5.5" fill="#7c3aed"/><path d="M18 27.5 C 32 27.5, 32 36.5, 46 36.5" fill="none" stroke="url(#logo-link)" stroke-width="7" stroke-linecap="round"/><circle cx="18" cy="27.5" r="4.2" fill="#ffffff" stroke="#c96442" stroke-width="2.6"/><circle cx="46" cy="36.5" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.6"/></svg>harness-bridge <span>routing</span></h1>
-    <p class="lede">Drag a harness onto a provider, or click one then the other. A link is a permanent switch: it rewrites that harness's own config, exactly like <code>cxuse go</code>.</p>
+    <p class="lede">Plug a harness into a provider: drag its plug (or the card) into an outlet, or click one then the other. A link is a permanent switch: it rewrites that harness's own config, exactly like <code>cxuse go</code>.</p>
   </div>
   <div class="live" id="live"><i></i><span>live</span></div>
 </header>
@@ -385,37 +404,66 @@ function portCenter(card, side) {
   return { x: (side === "right" ? rect.right : rect.left) - board.left, y: rect.top + rect.height / 2 - board.top };
 }
 
-function curve(a, b) {
-  const dx = Math.max(40, (b.x - a.x) * 0.5);
-  return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
+// A plug is drawn around its tip (where the prongs end), pointing along `angle`.
+const PLUG_LEN = 34;   // tip to the back of the body, where the cord enters
+
+function plugSvg(tip, angle, fill) {
+  const deg = (angle * 180) / Math.PI;
+  return `<g class="plug" transform="translate(${tip.x},${tip.y}) rotate(${deg})">`
+    + `<rect class="prong" x="-12" y="-6" width="13" height="3" rx="1"/>`
+    + `<rect class="prong" x="-12" y="0" width="13" height="3" rx="1"/>`
+    + `<rect class="body" x="-${PLUG_LEN}" y="-10" width="23" height="17" rx="5" fill="${fill}"/>`
+    + `<path class="grip" d="M-29,-5 v7 M-25,-5 v7 M-21,-5 v7"/>`
+    + `</g>`;
+}
+
+function cable(toolId, from, tip, angle, color, cls) {
+  const back = { x: tip.x - PLUG_LEN * Math.cos(angle), y: tip.y - PLUG_LEN * Math.sin(angle) };
+  const reach = Math.max(28, Math.abs(back.x - from.x) * 0.5);
+  const sag = cls.includes("loose") ? 26 : Math.min(40, Math.abs(back.x - from.x) * 0.08);
+  const d = `M${from.x},${from.y} C${from.x + reach},${from.y + sag} `
+    + `${back.x - reach * Math.cos(angle)},${back.y - reach * Math.sin(angle) + sag} ${back.x},${back.y}`;
+  return `<g class="cable ${cls}" data-tool="${toolId}">`
+    + `<path class="cord" d="${d}" stroke="${color}"/>${plugSvg(tip, angle, color)}</g>`;
 }
 
 function drawLinks(pointer) {
   if (!state) return;
   const svg = $("links");
-  const paths = [];
+  const parts = [];
   for (const tool of state.tools) {
     if (!tool.installed) continue;
     const toolCardEl = document.querySelector(`.tool[data-tool="${tool.id}"]`);
+    if (!toolCardEl) continue;
+    const from = portCenter(toolCardEl, "right");
+    from.x += 2;
     const isPending = pending && pending.tool === tool.id;
     const target = isPending ? pending.provider : tool.provider;
+
     if (drag?.moved && drag.tool === tool.id) {
-      const from = portCenter(toolCardEl, "right");
-      paths.push(`<path class="drag" d="${curve(from, pointer || from)}" stroke="${color(tool.provider)}"/>`);
+      const tip = pointer || from;
+      const angle = Math.max(-1, Math.min(1, Math.atan2(tip.y - from.y, Math.max(40, tip.x - from.x))));
+      parts.push(cable(tool.id, from, tip, angle, color(tool.provider), "drag"));
       continue;
     }
     const providerEl = target && document.querySelector(`.provider[data-provider="${target}"]`);
-    if (!toolCardEl || !providerEl) continue;
-    const d = curve(portCenter(toolCardEl, "right"), portCenter(providerEl, "left"));
-    paths.push(`<path data-tool="${tool.id}" class="${isPending ? "pending" : ""}" d="${d}" stroke="${color(target)}"/>`);
+    if (providerEl) {
+      const outlet = portCenter(providerEl, "left");
+      const tip = { x: outlet.x - 1, y: outlet.y };
+      parts.push(cable(tool.id, from, tip, 0, color(target), isPending ? "pending" : ""));
+    } else {
+      // Unplugged: the plug hangs just off the harness card.
+      const tip = { x: from.x + 52, y: from.y + 30 };
+      parts.push(cable(tool.id, from, tip, 0.5, "var(--c-other)", "loose"));
+    }
   }
-  svg.innerHTML = paths.join("");
+  svg.innerHTML = parts.join("");
 }
 
 function highlight(toolId) {
-  for (const path of document.querySelectorAll("#links path[data-tool]")) {
-    path.classList.toggle("dim", !!toolId && path.dataset.tool !== toolId);
-    path.classList.toggle("hot", !!toolId && path.dataset.tool === toolId);
+  for (const cableEl of document.querySelectorAll("#links .cable")) {
+    cableEl.classList.toggle("dim", !!toolId && cableEl.dataset.tool !== toolId);
+    cableEl.classList.toggle("hot", !!toolId && cableEl.dataset.tool === toolId);
   }
 }
 
@@ -433,6 +481,14 @@ function startDrag(event, toolId) {
   event.currentTarget.setPointerCapture(event.pointerId);
 }
 
+$("links").addEventListener("pointerdown", (event) => {
+  const cableEl = event.target.closest(".plug") && event.target.closest(".cable");
+  if (cableEl) { event.preventDefault(); startDrag(event, cableEl.dataset.tool); }
+});
+$("links").addEventListener("click", (event) => {
+  if (event.target.closest(".plug")) event.stopPropagation();
+});
+
 function boardPoint(event) {
   const board = $("board").getBoundingClientRect();
   return { x: event.clientX - board.left, y: event.clientY - board.top };
@@ -449,6 +505,7 @@ document.addEventListener("pointermove", (event) => {
   if (!drag.moved) {
     drag.moved = true;
     selected = null;
+    document.body.classList.add("plugging");
     document.querySelector(`.tool[data-tool="${drag.tool}"]`)?.classList.add("dragging");
     renderDetail();
     markTargets();
@@ -462,6 +519,7 @@ document.addEventListener("pointerup", (event) => {
   if (!drag || event.pointerId !== drag.pointerId) return;
   const { tool, moved } = drag;
   drag = null;
+  document.body.classList.remove("plugging");
   document.querySelectorAll(".provider.over").forEach((c) => c.classList.remove("over"));
   document.querySelector(".tool.dragging")?.classList.remove("dragging");
   if (!moved) { toggleSelect(tool); return; }
@@ -470,7 +528,7 @@ document.addEventListener("pointerup", (event) => {
   if (target) link(tool, target); else drawLinks();
 });
 
-document.addEventListener("pointercancel", () => { drag = null; render(); });
+document.addEventListener("pointercancel", () => { drag = null; document.body.classList.remove("plugging"); render(); });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && selected) { selected = null; render(); }
 });
