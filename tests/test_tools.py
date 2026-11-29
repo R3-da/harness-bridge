@@ -187,21 +187,11 @@ def test_opencode_status_reads_2x_model_object(home, catalog):
     assert (status.provider, status.detail) == ("go", "opencode-go/kimi-k3")
 
 
-def test_opencode_login_state_comes_from_stored_login(home, catalog):
+def test_opencode_subscription_is_opencode_go(home, catalog):
     opencode = tools.get(catalog, "opencode")
-    assert opencode.login_argv()[1:] == ["auth", "login"]
-    assert opencode.logged_in() is False
-    data = home / ".local/share/opencode"
-    data.mkdir(parents=True)
-    (data / "auth.json").write_text(json.dumps({"opencode-go": {"type": "api", "key": "k"}}))
-    assert opencode.logged_in() is False
-    # OpenCode 2.x: account.json with one active account per service.
-    (data / "account.json").write_text(json.dumps({
-        "version": 1,
-        "accounts": {"a1": {"id": "a1", "serviceID": "openai", "credential": {"type": "oauth"}}},
-        "active": {"openai": "a1"},
-    }))
-    assert opencode.logged_in() is True
+    assert catalog.resolve_provider("opencode", "sub") == "go"
+    assert "openai" not in catalog.tool_providers("opencode")
+    assert opencode.login_argv() is None
 
 
 def test_opencode_one_shot_uses_inline_config(home, catalog, go_key, monkeypatch):

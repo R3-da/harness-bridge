@@ -503,11 +503,6 @@ class OpenCode(Tool):
             return expand(configured)
         return _xdg("XDG_STATE_HOME", "~/.local/state") / self.name / "model.json"
 
-    def logged_in(self) -> bool | None:
-        # `opencode auth list` exits 0 either way; read the stored login.
-        entry = credentials.opencode_entry(str(self.spec.get("subscription")), dict(os.environ))
-        return entry is not None and entry.get("type") == "oauth"
-
     def models(self, provider: str) -> tuple[str, str]:
         spec = self.provider_spec(provider)
         model = spec.get("model")
@@ -612,9 +607,6 @@ class Kilo(OpenCode):
     # Kilo keeps the active model in its state file and prefers it over the
     # config, so both must move together.
     state_wins = True
-
-    def logged_in(self) -> bool | None:
-        return Tool.logged_in(self)
 
     def update_state(self, state: dict[str, Any], provider_id: str, model_id: str) -> None:
         models = dict(state.get("model") or {})

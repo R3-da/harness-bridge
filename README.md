@@ -19,7 +19,7 @@
 $ hbridge status
 claude    anthropic    default models
 codex     go           deepseek-v4.1-flash
-opencode  openai       openai/gpt-5.4
+opencode  go           opencode-go/deepseek-v4.1-flash
 kilo      go           opencode-go/deepseek-v4.1-flash
 pi        openai       openai-codex/gpt-5.4
 hermes    openrouter   openrouter/deepseek/deepseek-v4.1-flash
@@ -224,9 +224,10 @@ What each permanent switch edits, and the traps it handles:
   pass the model as inline config (`OPENCODE_CONFIG_CONTENT`), since 2.x has
   no top-level `--model`, and add `--standalone` when the binary has it: a
   2.x session otherwise attaches to the shared background service, which
-  never sees the one-shot's key or model. `hbridge login opencode` runs
-  `opencode auth login`; pick OpenAI, then ChatGPT Plus/Pro. Login state and
-  stored keys are read from `auth.json` (1.x) or `account.json` (2.x).
+  never sees the one-shot's key or model. OpenCode's subscription is
+  OpenCode Go, so `ocuse sub` means `ocuse go`. Keys stored by
+  `opencode auth login` are read from `auth.json` (1.x) or `account.json`
+  (2.x).
 - **Kilo**. Edits `kilo.jsonc` (or `kilo.json`) under `$XDG_CONFIG_HOME/kilo`
   (`model`, `small_model`) and the active model in
   `$XDG_STATE_HOME/kilo/model.json`, which Kilo prefers over the config. A

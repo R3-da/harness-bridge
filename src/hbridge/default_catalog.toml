@@ -175,15 +175,8 @@ wire_api = "responses"
 [tools.opencode]
 label = "OpenCode"
 binary = "opencode"
-subscription = "openai"
-# Interactive picker; choose "OpenAI" then "ChatGPT Plus/Pro". Login state is
-# read from OpenCode's auth.json.
-login = ["auth", "login"]
-
-[tools.opencode.providers.openai]
-model = "openai/gpt-5.4"
-small_model = "openai/gpt-5.4-mini"
-unset_env = ["OPENAI_API_KEY"]
+# OpenCode's own subscription is OpenCode Go, so `ocuse sub` means `go`.
+subscription = "go"
 
 [tools.opencode.providers.go]
 model = "opencode-go/deepseek-v4.1-flash"
