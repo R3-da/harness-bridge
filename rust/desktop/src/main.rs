@@ -1,0 +1,340 @@
+//! Harness Bridge desktop app.
+//!
+//! A menu bar (tray) icon with one sub-menu per installed harness: its
+//! providers, the current one ticked, a click switches it, exactly like
+//! `hbridge use`. "Open routing page" shows hbridge's drag-to-link page in a
+//! native window. The page's server runs inside this process on a private
+//! port with its own token, so there is no separate `hbridge ui` to keep
+//! up to date.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use hbridge::catalog::Catalog;
+use hbridge::tools::{self, which_harness};
+use hbridge::util::{realpath, which_any};
+use serde_json::Value;
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, Wry};
+
+const TRAY_ID: &str = "hbridge";
+const WINDOW: &str = "routing";
+/// How often the menu re-reads every harness's config (a CLI switch, or an
+/// edit by hand, shows up without reopening the app).
+const REFRESH: Duration = Duration::from_secs(20);
+
+/// One harness as the menu shows it.
+#[derive(Clone, Debug, PartialEq)]
+struct Entry {
+    id: String,
+    label: String,
+    installed: bool,
+    current: Option<String>,
+    detail: String,
+    providers: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Snapshot {
+    entries: Vec<Entry>,
+    error: Option<String>,
+    update: Option<PathBuf>,
+}
+
+fn provider_label(catalog: &Catalog, provider: &str) -> String {
+    catalog.provider(provider).get("label").and_then(Value::as_str).unwrap_or(provider).to_string()
+}
+
+/// Read every harness's state. Runs off the main thread: Hermes's status
+/// alone takes two CLI calls.
+fn snapshot() -> Snapshot {
+    let update = newer_build();
+    let catalog = match Catalog::load(None) {
+        Ok(catalog) => catalog,
+        Err(error) => return Snapshot { entries: Vec::new(), error: Some(error.0), update },
+    };
+    let mut entries = Vec::new();
+    for name in tools::configured(&catalog) {
+        let Ok(tool) = tools::get(&catalog, name) else { continue };
+        let installed = which_harness(&tool).is_some();
+        let (current, detail) = if installed {
+            match tool.status() {
+                Ok(status) => (status.provider, status.detail),
+                Err(error) => (None, error.0),
+            }
+        } else {
+            (None, "not installed".into())
+        };
+        let providers = catalog
+            .tool_providers(name)
+            .map(|p| p.keys().map(|k| (k.clone(), provider_label(&catalog, k))).collect())
+            .unwrap_or_default();
+        entries.push(Entry { id: name.to_string(), label: tool.label(), installed, current, detail, providers });
+    }
+    Snapshot { entries, error: None, update }
+}
+
+fn build_menu(app: &AppHandle, snap: &Snapshot) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::new(app)?;
+    if let Some(error) = &snap.error {
+        menu.append(&MenuItem::with_id(app, "error", format!("Catalog error: {error}"), false, None::<&str>)?)?;
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    for entry in &snap.entries {
+        let current_label = entry
+            .current
+            .as_ref()
+            .and_then(|c| entry.providers.iter().find(|(k, _)| k == c).map(|(_, l)| l.clone()));
+        let title = match (&current_label, entry.installed) {
+            (_, false) => format!("{} — not installed", entry.label),
+            (Some(label), true) => format!("{} — {label}", entry.label),
+            (None, true) => format!("{} — {}", entry.label, entry.detail),
+        };
+        let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = Vec::new();
+        if entry.installed {
+            items.push(Box::new(MenuItem::with_id(
+                app,
+                format!("detail:{}", entry.id),
+                &entry.detail,
+                false,
+                None::<&str>,
+            )?));
+            items.push(Box::new(PredefinedMenuItem::separator(app)?));
+            for (provider, label) in &entry.providers {
+                let checked = entry.current.as_deref() == Some(provider.as_str());
+                items.push(Box::new(CheckMenuItem::with_id(
+                    app,
+                    format!("use:{}:{provider}", entry.id),
+                    label,
+                    true,
+                    checked,
+                    None::<&str>,
+                )?));
+            }
+        }
+        let refs: Vec<&dyn IsMenuItem<Wry>> = items.iter().map(|i| i.as_ref()).collect();
+        menu.append(&Submenu::with_items(app, title, entry.installed, &refs)?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "open", "Open routing page…", true, None::<&str>)?)?;
+    if snap.update.is_some() {
+        menu.append(&MenuItem::with_id(app, "update", "hbridge was updated: restart to use it", true, None::<&str>)?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit Harness Bridge", true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+/// Re-read the harnesses in the background, then rebuild the menu on the
+/// main thread if anything changed.
+fn refresh(app: &AppHandle, last: Arc<Mutex<Option<Snapshot>>>) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let snap = snapshot();
+        {
+            let mut last = last.lock().unwrap();
+            if last.as_ref() == Some(&snap) {
+                return;
+            }
+            *last = Some(snap.clone());
+        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let (Some(tray), Ok(menu)) = (handle.tray_by_id(TRAY_ID), build_menu(&handle, &snap)) {
+                let _ = tray.set_menu(Some(menu));
+                let summary: Vec<String> = snap
+                    .entries
+                    .iter()
+                    .filter(|e| e.installed)
+                    .map(|e| format!("{}: {}", e.label, e.current.as_deref().unwrap_or("?")))
+                    .collect();
+                let _ = tray.set_tooltip(Some(format!("Harness Bridge\n{}", summary.join("\n"))));
+            }
+        });
+    });
+}
+
+/// A desktop notification, best effort (no notification is not an error).
+fn notify(message: &str) {
+    if cfg!(target_os = "macos") {
+        let text = message.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("display notification \"{text}\" with title \"Harness Bridge\"");
+        let _ = Command::new("osascript").args(["-e", &script]).spawn();
+    } else if which_any("notify-send").is_some() {
+        let _ = Command::new("notify-send").args(["Harness Bridge", message]).spawn();
+    }
+}
+
+fn switch(app: &AppHandle, last: Arc<Mutex<Option<Snapshot>>>, tool: String, provider: String) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let result = Catalog::load(None).and_then(|catalog| {
+            let tool = tools::get(&catalog, &tool)?;
+            if which_harness(&tool).is_none() {
+                return Err(hbridge::Error(format!("{} is not installed", tool.label())));
+            }
+            tool.set(&provider)
+        });
+        match result {
+            Ok(message) => notify(&message),
+            Err(error) => notify(&format!("Switch failed: {error}")),
+        }
+        *last.lock().unwrap() = None; // force a rebuild: the tick may be stale
+        refresh(&app, last);
+    });
+}
+
+fn open_window(app: &AppHandle, url: &str) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
+    let Ok(url) = Url::parse(url) else { return };
+    let built = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(url))
+        .title("Harness Bridge")
+        .inner_size(1120.0, 820.0)
+        .min_inner_size(720.0, 520.0)
+        .build();
+    if let Ok(window) = built {
+        let _ = window.set_focus();
+    }
+}
+
+/// The /nix/store/<hash>-<name> directory a path lives in, if any.
+fn store_package(path: &Path) -> Option<PathBuf> {
+    let resolved = realpath(path);
+    let parts: Vec<_> = resolved.components().collect();
+    let is_store = parts.len() > 3
+        && parts[1].as_os_str() == "nix"
+        && parts[2].as_os_str() == "store";
+    is_store.then(|| parts[..4].iter().collect())
+}
+
+/// The newer installed build of this app, when Nix has installed one since
+/// it started (the running copy keeps the old code until restarted).
+fn newer_build() -> Option<PathBuf> {
+    let running = store_package(&std::env::current_exe().ok()?)?;
+    let installed = store_package(Path::new(&which_any("hbridge-desktop")?))?;
+    (installed != running).then_some(installed)
+}
+
+fn restart_into(package: &Path) {
+    let app_bundle = std::fs::read_dir(package.join("Applications"))
+        .ok()
+        .and_then(|mut entries| entries.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "app"))));
+    match app_bundle {
+        Some(bundle) if cfg!(target_os = "macos") => {
+            let _ = Command::new("open").arg("-n").arg(bundle).spawn();
+        }
+        _ => {
+            let _ = Command::new(package.join("bin").join("hbridge-desktop")).spawn();
+        }
+    }
+}
+
+/// `--print-menu`: print what the menu would show, without a GUI (a check
+/// that reads the real catalog and harness configs).
+fn print_menu() {
+    let snap = snapshot();
+    if let Some(error) = &snap.error {
+        println!("catalog error: {error}");
+    }
+    for entry in &snap.entries {
+        let current = entry.current.as_deref().unwrap_or("-");
+        println!("{} [{}] {}", entry.label, if entry.installed { current } else { "not installed" }, entry.detail);
+        for (provider, label) in &entry.providers {
+            let mark = if entry.current.as_deref() == Some(provider.as_str()) { "x" } else { " " };
+            println!("  [{mark}] {label} ({provider})");
+        }
+    }
+    if let Some(update) = &snap.update {
+        println!("update available: {}", update.display());
+    }
+}
+
+fn main() {
+    if std::env::args().any(|a| a == "--print-menu") {
+        print_menu();
+        return;
+    }
+    // The routing page's server, inside this process.
+    let (server, listener) = match hbridge::ui::bind(0, None) {
+        Ok(bound) => bound,
+        Err(error) => {
+            eprintln!("hbridge-desktop: {error}");
+            std::process::exit(1);
+        }
+    };
+    let url = server.url();
+    thread::spawn(move || hbridge::ui::run_server(server, listener));
+
+    let last: Arc<Mutex<Option<Snapshot>>> = Arc::new(Mutex::new(None));
+    let open_url = url.clone();
+    let app = tauri::Builder::default()
+        .setup({
+            let last = Arc::clone(&last);
+            move |app| {
+                // A menu bar app: no Dock icon until a window needs one.
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+                let handle = app.handle().clone();
+                let menu = build_menu(&handle, &Snapshot { entries: Vec::new(), error: None, update: None })?;
+                let icon = Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
+                let menu_last = Arc::clone(&last);
+                TrayIconBuilder::with_id(TRAY_ID)
+                    .icon_templated(icon)
+                    .tooltip("Harness Bridge")
+                    .menu(&menu)
+                    .show_menu_on_left_click(true)
+                    .on_menu_event(move |app, event| {
+                        let id = event.id().as_ref().to_string();
+                        if let Some(rest) = id.strip_prefix("use:") {
+                            if let Some((tool, provider)) = rest.split_once(':') {
+                                switch(app, Arc::clone(&menu_last), tool.into(), provider.into());
+                            }
+                        } else if id == "open" {
+                            open_window(app, &open_url);
+                        } else if id == "update" {
+                            if let Some(package) = newer_build() {
+                                restart_into(&package);
+                                app.exit(0);
+                            }
+                        } else if id == "quit" {
+                            app.exit(0);
+                        }
+                    })
+                    .build(app)?;
+
+                // First read now, then every REFRESH.
+                refresh(&handle, Arc::clone(&last));
+                let tick_last = Arc::clone(&last);
+                let tick_handle = handle.clone();
+                thread::spawn(move || loop {
+                    thread::sleep(REFRESH);
+                    refresh(&tick_handle, Arc::clone(&tick_last));
+                });
+                Ok(())
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to start Harness Bridge");
+
+    app.run(|_app, event| {
+        // Closing the routing window keeps the menu bar app running.
+        if let RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_none() {
+                api.prevent_exit();
+            }
+        }
+    });
+}

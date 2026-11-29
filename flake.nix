@@ -20,6 +20,8 @@
         harness-bridge = pkgs.callPackage ./nix/package-rust.nix { };
         # The original Python implementation, kept while the Rust one beds in.
         harness-bridge-python = pkgs.callPackage ./nix/package.nix { };
+        # The desktop app (menu bar switch + routing page window).
+        harness-bridge-desktop = pkgs.callPackage ./nix/package-desktop.nix { };
         default = harness-bridge;
       });
 
@@ -27,16 +29,30 @@
       # from the host: `direnv allow` (see .envrc) or `nix develop`.
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [
-            # Rust engine (rust/)
-            cargo
-            rustc
-            clippy
-            rustfmt
-            rust-analyzer
-            # Python reference implementation and the shared spec tests
-            (python3.withPackages (ps: [ ps.pytest ]))
-          ];
+          packages =
+            with pkgs;
+            [
+              # Rust engine (rust/)
+              cargo
+              rustc
+              clippy
+              rustfmt
+              rust-analyzer
+              # Desktop app (rust/desktop): the Tauri CLI
+              cargo-tauri
+              # Python reference implementation and the shared spec tests
+              (python3.withPackages (ps: [ ps.pytest ]))
+            ]
+            # The desktop app's webview and tray on Linux (macOS uses its SDK).
+            ++ lib.optionals stdenv.hostPlatform.isLinux [
+              pkg-config
+              webkitgtk_4_1
+              gtk3
+              libsoup_3
+              librsvg
+              libayatana-appindicator
+              openssl
+            ];
           # rust-analyzer finds the standard library sources here.
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };

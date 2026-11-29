@@ -99,6 +99,21 @@ in
       '';
     };
 
+    desktop = {
+      enable = lib.mkEnableOption ''
+        the Harness Bridge desktop app: a menu bar switch for every harness's
+        provider, plus the routing page in a native window. On macOS the
+        package holds "Harness Bridge.app" under Applications/; start it from
+        there or with `hbridge-desktop`
+      '';
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.harness-bridge-desktop;
+        defaultText = lib.literalExpression "hbridge.packages.\${system}.harness-bridge-desktop";
+        description = "The desktop app package.";
+      };
+    };
+
     shims = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -117,14 +132,22 @@ in
       tools = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
-        example = [ "claude" "codex" ];
+        example = [
+          "claude"
+          "codex"
+        ];
         description = "Limit the shims to these harnesses (default: all).";
       };
     };
   };
 
   config = lib.mkIf cfg.enable {
-    home.packages = [ cfg.package ] ++ lib.attrValues cfg.harnesses ++ lib.optional cfg.shims.enable shims;
+    home.packages = [
+      cfg.package
+    ]
+    ++ lib.attrValues cfg.harnesses
+    ++ lib.optional cfg.shims.enable shims
+    ++ lib.optional cfg.desktop.enable cfg.desktop.package;
 
     warnings = lib.optional (cfg.shims.wrap && cfg.harnesses == { }) ''
       programs.hbridge.shims.wrap is set without programs.hbridge.harnesses:

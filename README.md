@@ -260,6 +260,25 @@ Writes go through symlinks, so files managed by home-manager, stow or chezmoi
 stay linked to your dotfiles repository. Every write is atomic and keeps the
 file's permissions.
 
+## Desktop app
+
+`packages.harness-bridge-desktop` is a small native app (Tauri) built on the
+same engine:
+
+- **Menu bar / tray icon** with one sub-menu per installed harness: its
+  providers, the current one ticked. Clicking one switches it, exactly like
+  `hbridge use`, and a notification says what changed. The menu re-reads
+  every harness's config every 20 seconds, so CLI switches show up too.
+- **Open routing page…** shows the drag-to-link page in a native window. Its
+  server runs inside the app on a private port with its own token, so there
+  is no separate `hbridge ui` to keep running or up to date.
+- When Nix installs a newer build, the menu offers to restart into it.
+
+With home-manager, set `programs.hbridge.desktop.enable = true;`. On macOS
+the package holds `Harness Bridge.app` under `Applications/`; link it into
+`~/Applications` however your setup links Nix apps. `hbridge-desktop
+--print-menu` prints what the menu would show, without a GUI.
+
 ## Nix and home-manager
 
 ```nix
