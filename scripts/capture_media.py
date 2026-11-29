@@ -3,10 +3,11 @@
 Runs `hbridge ui` against a throwaway demo home (fake harness binaries, dummy
 keys) and drives it with Playwright, so no real configuration is involved.
 
-    uv run --no-project --with playwright --with pillow python scripts/capture_media.py
+    (cd rust && cargo build -p hbridge)
+    nix develop .#media -c python scripts/capture_media.py
 
-Set CHROME=/path/to/chrome to use an installed browser instead of running
-`playwright install chromium` first.
+The media dev shell provides Playwright, Pillow and a browser (CHROME on
+macOS, Playwright's Chromium on Linux).
 """
 import io, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
@@ -21,9 +22,10 @@ H = Path("/tmp/hbridge-demo/home")  # shown as ~ in the UI
 
 def reset_home():
     shutil.rmtree(H.parent, ignore_errors=True)
-    for sub in ("bin", ".claude", ".codex", ".pi/agent", ".hermes", ".config/hbridge"):
+    for sub in ("bin", ".claude", ".codex", ".pi/agent", ".hermes", ".copilot", ".config/hbridge", ".config/opencode"):
         (H / sub).mkdir(parents=True, exist_ok=True)
-    for b in ("claude", "codex", "pi"):
+    # Kilo stays uninstalled, to show how the page draws a missing harness.
+    for b in ("claude", "codex", "opencode", "pi", "copilot"):
         f = H / "bin" / b; f.write_text("#!/bin/sh\nexit 0\n"); f.chmod(0o755)
     f = H / "bin" / "hermes"
     f.write_text(f"""#!{sys.executable}
@@ -36,10 +38,13 @@ elif a[:2] == ["config", "get"]: print(d.get(a[2], ""))
 """); f.chmod(0o755)
     (H / ".codex/config.toml").write_text('model = "gpt-5.4"\nmodel_provider = "openai"\n')
     (H / ".pi/agent/settings.json").write_text(json.dumps({"defaultProvider": "openrouter", "defaultModel": "deepseek/deepseek-v4.1-flash"}))
+    (H / ".config/opencode/opencode.jsonc").write_text(json.dumps({"model": "opencode-go/deepseek-v4.1-flash"}))
+    (H / ".copilot/settings.json").write_text(json.dumps({"model": "auto"}))
 
 def start_server():
-    env = {"HOME": str(H), "PATH": f"{H}/bin:/usr/bin:/bin",
-           "HERMES_HOME": str(H / ".hermes"), "OPENCODE_GO_API_KEY": "demo", "OPENROUTER_API_KEY": "demo"}
+    env = {"HOME": str(H), "PATH": f"{H}/bin:/usr/bin:/bin", "HBRIDGE_KEYSTORE": "file",
+           "HERMES_HOME": str(H / ".hermes"), "COPILOT_HOME": str(H / ".copilot"),
+           "OPENCODE_GO_API_KEY": "demo-key-1", "OPENROUTER_API_KEY": "demo-key-2"}
     proc = subprocess.Popen([HBRIDGE, "ui", "--no-open"], env=env, stdout=subprocess.PIPE, text=True)
     url = re.search(r"(http://\S+)", proc.stdout.readline()).group(1)
     return proc, url
@@ -59,6 +64,14 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 """
 
+# The demo runs in a fake HOME: hide the sandbox banner and the footer, which
+# would otherwise show it (and the real account's home path).
+DEMO_CSS = "window.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '#sandbox, #where { display: none !important; }'; document.head.appendChild(s); });"
+
+def settled(page):
+    """Wait until the background login checks have answered."""
+    page.wait_for_function("!document.body.innerText.includes('checking…')", timeout=20000)
+
 def ease(t): return t * t * (3 - 2 * t)
 
 with sync_playwright() as p:
@@ -71,7 +84,8 @@ with sync_playwright() as p:
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(url); page.wait_for_selector(".tool"); time.sleep(0.5)
+        page.add_init_script(DEMO_CSS)
+        page.goto(url); page.wait_for_selector(".tool"); settled(page); time.sleep(0.5)
         page.screenshot(path=str(OUT / f"screenshot-{scheme}.png"), full_page=True)
         print(scheme, "errors:", errors)
         page.close(); proc.terminate(); proc.wait()
@@ -80,7 +94,8 @@ with sync_playwright() as p:
     reset_home(); proc, url = start_server()
     page = browser.new_page(viewport={"width": 1100, "height": 1000}, color_scheme="light")
     page.add_init_script(CURSOR)
-    page.goto(url); page.wait_for_selector(".tool"); time.sleep(0.4)
+    page.add_init_script(DEMO_CSS)
+    page.goto(url); page.wait_for_selector(".tool"); settled(page); time.sleep(0.4)
     frames = []
     def snap(ms):
         frames.append((Image.open(io.BytesIO(page.screenshot())).convert("RGB"), ms))
@@ -98,13 +113,13 @@ with sync_playwright() as p:
     # 1. Drag Codex onto OpenCode Go
     glide(*center('.tool[data-tool="codex"]', 0.82)); snap(300)
     page.mouse.down(); snap(150)
-    glide(*center('.provider[data-provider="go"]', 0.18), steps=28, ms=45); snap(500)
+    glide(*center('.provider[data-provider="go"] .title', 0.3), steps=28, ms=45); snap(500)
     page.mouse.up()
     page.wait_for_function("document.querySelector('#toast').classList.contains('show')"); time.sleep(0.25)
     snap(1700)
     # 2. Click Claude Code, read the command table, then click OpenRouter
     glide(*center('.tool[data-tool="claude"]', 0.6)); page.mouse.down(); page.mouse.up(); time.sleep(0.3); snap(1800)
-    glide(*center('.provider[data-provider="openrouter"]', 0.5), steps=22)
+    glide(*center('.provider[data-provider="openrouter"] .title', 0.5), steps=22)
     page.mouse.down(); page.mouse.up()
     page.wait_for_function("document.querySelector('#toast').textContent.includes('Claude')"); time.sleep(0.3)
     snap(1800)

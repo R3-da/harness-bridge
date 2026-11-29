@@ -18,7 +18,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
-  <img src="docs/assets/screenshot-light.png" alt="hbridge ui: harnesses on the left linked to providers on the right; Kilo is grayed out as not installed">
+  <img src="docs/assets/screenshot-light.png" alt="hbridge ui: seven harnesses, including OpenCode, on the left, each plugged into a provider on the right; Kilo is grayed out as not installed">
 </picture>
 
 ```console

@@ -118,7 +118,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Install ccuse, cxuse, kuse, piuse, huse, cpuse and the <tool>-<provider> one-shots.";
+        description = "Install ccuse, cxuse, ocuse, kuse, piuse, huse, cpuse and the <tool>-<provider> one-shots.";
       };
       wrap = lib.mkOption {
         type = lib.types.bool;

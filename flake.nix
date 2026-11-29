@@ -54,6 +54,36 @@
           # rust-analyzer finds the standard library sources here.
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };
+
+        # README media (scripts/capture_media.py): Playwright, Pillow and a
+        # browser. nix develop .#media -c python scripts/capture_media.py
+        media =
+          let
+            chrome =
+              (import nixpkgs {
+                inherit (pkgs.stdenv.hostPlatform) system;
+                config.allowUnfreePredicate = p: nixpkgs.lib.getName p == "google-chrome";
+              }).google-chrome;
+          in
+          pkgs.mkShell (
+            {
+              packages = [
+                (pkgs.python3.withPackages (ps: [
+                  ps.playwright
+                  ps.pillow
+                ]))
+              ];
+              PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+            }
+            # Linux: Playwright's own browsers; macOS: Chrome (nixpkgs ships
+            # no Playwright browsers for Darwin).
+            // (
+              if pkgs.stdenv.hostPlatform.isDarwin then
+                { CHROME = "${chrome}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; }
+              else
+                { PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}"; }
+            )
+          );
       });
 
       # `nix flake check` builds both packages; the CLI build runs every test.

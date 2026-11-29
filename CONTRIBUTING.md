@@ -48,6 +48,16 @@ dev --real status       # against your real configs
 cd rust && cargo run -p hbridge-desktop   # the desktop app
 ```
 
+## README media
+
+The screenshots and the demo GIF in `docs/assets/` come from a throwaway demo
+home, never your real setup. After a visible UI change, regenerate them:
+
+```sh
+(cd rust && cargo build -p hbridge)
+nix develop .#media -c python scripts/capture_media.py
+```
+
 ## Changes
 
 - Behaviour users can see gets a test in `spec/` (it is the contract the
