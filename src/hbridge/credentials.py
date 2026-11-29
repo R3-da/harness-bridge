@@ -12,6 +12,42 @@ from hbridge.catalog import Catalog
 from hbridge.files import expand
 
 OPENCODE_AUTH = "~/.local/share/opencode/auth.json"
+# OpenCode 2.x keeps logins here (one active account per service).
+OPENCODE_ACCOUNTS = "~/.local/share/opencode/account.json"
+
+
+def opencode_entry(
+    service: str, env: dict[str, str], path: str | None = None
+) -> dict[str, Any] | None:
+    """A stored OpenCode credential ({"type": "api", "key": ...} or an oauth entry).
+
+    Reads auth.json (OpenCode 1.x) and then account.json (2.x), or only `path`.
+    """
+    if path:
+        candidates = [path]
+    else:
+        candidates = [
+            env.get("OPENCODE_AUTH_FILE") or OPENCODE_AUTH,
+            env.get("OPENCODE_ACCOUNTS_FILE") or OPENCODE_ACCOUNTS,
+        ]
+    for candidate in candidates:
+        file = expand(candidate)
+        if not file.is_file():
+            continue
+        try:
+            data = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if isinstance(data.get("accounts"), dict):
+            active = (data.get("active") or {}).get(service)
+            entry = (data["accounts"].get(active) or {}).get("credential")
+        else:
+            entry = data.get(service)
+        if isinstance(entry, dict):
+            return entry
+    return None
 
 
 def describe(source: dict[str, Any]) -> str:
@@ -23,7 +59,7 @@ def describe(source: dict[str, Any]) -> str:
         command = source["command"]
         return "command " + (" ".join(command) if isinstance(command, list) else str(command))
     if "opencode_auth" in source:
-        return f"opencode auth.json entry '{source['opencode_auth']}'"
+        return f"opencode stored credential '{source['opencode_auth']}'"
     return f"unknown source {source!r}"
 
 
@@ -49,17 +85,11 @@ def _from_source(source: dict[str, Any], env: dict[str, str]) -> str | None:
             return None
         return result.stdout.strip() or None
     if "opencode_auth" in source:
-        path = expand(source.get("path") or env.get("OPENCODE_AUTH_FILE") or OPENCODE_AUTH)
-        if not path.is_file():
+        entry = opencode_entry(source["opencode_auth"], env, source.get("path"))
+        if entry is None:
             return None
-        try:
-            entry = json.loads(path.read_text(encoding="utf-8")).get(source["opencode_auth"])
-        except (json.JSONDecodeError, AttributeError):
-            return None
-        if isinstance(entry, dict):
-            value = entry.get(source.get("field", "key"))
-            return value if isinstance(value, str) and value else None
-        return None
+        value = entry.get(source.get("field", "key"))
+        return value if isinstance(value, str) and value else None
     raise HBridgeError(f"unknown credential source {source!r}")
 
 

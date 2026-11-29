@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from hbridge import HBridgeError, __version__, credentials, keystore, tools
+from hbridge import HBridgeError, __version__, credentials, keystore, shims, tools
 from hbridge.catalog import Catalog
 
 MAX_BODY = 64 * 1024
@@ -179,7 +179,7 @@ def build_state(
                 for provider in catalog.tool_providers(name)
             },
             "switch_command": tool.spec.get("switch_command")
-            or {"claude": "ccuse", "codex": "cxuse", "kilo": "kuse", "pi": "piuse", "hermes": "huse", "copilot": "cpuse"}.get(name),
+            or shims.DEFAULT_SWITCH.get(name),
             "provider": None,
             "detail": "",
             "error": None,

@@ -50,7 +50,7 @@ def home(tmp_path, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("claude", "codex", "kilo", "pi", "copilot"):
+    for name in ("claude", "codex", "opencode", "kilo", "pi", "copilot"):
         _exe(bin_dir / name, "#!/bin/sh\nexit 0\n")
     _exe(bin_dir / "hermes", HERMES_FAKE.replace("/usr/bin/env python3", sys.executable))
     env = {

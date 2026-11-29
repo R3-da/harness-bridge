@@ -477,19 +477,22 @@ class Codex(Tool):
 
 
 # ---------------------------------------------------------------------------
-# Kilo
+# OpenCode and Kilo (a fork of OpenCode): same config and state layout
 # ---------------------------------------------------------------------------
 
 
-class Kilo(Tool):
-    name = "kilo"
+class OpenCode(Tool):
+    name = "opencode"
+    config_names = ("opencode.jsonc", "opencode.json", "config.json")
+    # True when the TUI's state file outranks `model` in the config.
+    state_wins = False
 
     def default_config(self) -> Path:
-        directory = _xdg("XDG_CONFIG_HOME", "~/.config") / "kilo"
-        for name in ("kilo.jsonc", "kilo.json"):
+        directory = _xdg("XDG_CONFIG_HOME", "~/.config") / self.name
+        for name in self.config_names:
             if (directory / name).exists():
                 return directory / name
-        return directory / "kilo.jsonc"
+        return directory / self.config_names[0]
 
     def files(self) -> list[tuple[str, Path]]:
         return [*super().files(), ("model state", self.state_path())]
@@ -498,13 +501,20 @@ class Kilo(Tool):
         configured = self.spec.get("state")
         if configured:
             return expand(configured)
-        return _xdg("XDG_STATE_HOME", "~/.local/state") / "kilo" / "model.json"
+        return _xdg("XDG_STATE_HOME", "~/.local/state") / self.name / "model.json"
+
+    def logged_in(self) -> bool | None:
+        # `opencode auth list` exits 0 either way; read the stored login.
+        entry = credentials.opencode_entry(str(self.spec.get("subscription")), dict(os.environ))
+        return entry is not None and entry.get("type") == "oauth"
 
     def models(self, provider: str) -> tuple[str, str]:
         spec = self.provider_spec(provider)
         model = spec.get("model")
         if not isinstance(model, str) or "/" not in model:
-            raise HBridgeError(f"kilo: provider '{provider}' needs model = \"<provider>/<model>\"")
+            raise HBridgeError(
+                f"{self.name}: provider '{provider}' needs model = \"<provider>/<model>\""
+            )
         return model, str(spec.get("small_model") or model)
 
     def set(self, provider: str) -> str:
@@ -520,14 +530,10 @@ class Kilo(Tool):
         settings["small_model"] = small_model
         write_json(path, settings)
 
-        # Kilo keeps the active model in its state file and prefers it over
-        # the config, so both must move together.
         state_path = self.state_path()
         provider_id, _, model_id = model.partition("/")
         state = read_json(state_path)
-        models = dict(state.get("model") or {})
-        models["code"] = {"providerID": provider_id, "modelID": model_id}
-        state["model"] = models
+        self.update_state(state, provider_id, model_id)
         recent = [
             item
             for item in (state.get("recent") or [])
@@ -542,14 +548,25 @@ class Kilo(Tool):
         variants[model] = variants.get(model, "default")
         state["variant"] = variants
         write_json(state_path, state)
-        return f"kilo: {provider} ({model}, {path}{note})"
+        return f"{self.name}: {provider} ({model}, {path}{note})"
+
+    def update_state(self, state: dict[str, Any], provider_id: str, model_id: str) -> None:
+        """Hook for forks that keep more than the recent list in the state file."""
+
+    def state_model(self) -> str:
+        return ""
+
+    def config_model(self) -> str:
+        model = read_json(self.config_path(), jsonc=True).get("model")
+        # OpenCode 2.x writes {"providerID": ..., "model": ...}.
+        if isinstance(model, dict) and model.get("providerID") and model.get("model"):
+            return f"{model['providerID']}/{model['model']}"
+        return model if isinstance(model, str) else ""
 
     def status(self) -> Status:
-        code = (read_json(self.state_path()).get("model") or {}).get("code") or {}
-        if code.get("providerID") and code.get("modelID"):
-            model = f"{code['providerID']}/{code['modelID']}"
-        else:
-            model = str(read_json(self.config_path(), jsonc=True).get("model", ""))
+        config_model = self.config_model()
+        state_model = self.state_model()
+        model = (state_model or config_model) if self.state_wins else (config_model or state_model)
         if not model:
             return Status(None, NOT_CONFIGURED)
         providers = self.catalog.tool_providers(self.name)
@@ -561,6 +578,54 @@ class Kilo(Tool):
             if str(spec.get("model", "")).partition("/")[0] == prefix:
                 return Status(name, model)
         return Status(None, model)
+
+    def launch_args(self, provider, env):
+        # OpenCode 2.x has no top-level --model, so the model goes in as
+        # inline config (1.x reads it too), merged over any the caller set.
+        model, small_model = self.models(provider)
+        try:
+            inline = json.loads(env.get("OPENCODE_CONFIG_CONTENT") or "{}")
+        except ValueError:
+            inline = {}
+        if not isinstance(inline, dict):
+            inline = {}
+        inline.update(model=model, small_model=small_model)
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps(inline)
+        # 2.x sessions otherwise attach to a shared background service, which
+        # never sees this process's keys or inline config.
+        return ["--standalone"] if self.has_standalone(env) else []
+
+    def has_standalone(self, env: dict[str, str]) -> bool:
+        try:
+            result = subprocess.run(
+                [self.binary(env), "--help"], capture_output=True, text=True, timeout=15,
+                stdin=subprocess.DEVNULL, env=env, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return "--standalone" in result.stdout + result.stderr
+
+
+class Kilo(OpenCode):
+    name = "kilo"
+    config_names = ("kilo.jsonc", "kilo.json")
+    # Kilo keeps the active model in its state file and prefers it over the
+    # config, so both must move together.
+    state_wins = True
+
+    def logged_in(self) -> bool | None:
+        return Tool.logged_in(self)
+
+    def update_state(self, state: dict[str, Any], provider_id: str, model_id: str) -> None:
+        models = dict(state.get("model") or {})
+        models["code"] = {"providerID": provider_id, "modelID": model_id}
+        state["model"] = models
+
+    def state_model(self) -> str:
+        code = (read_json(self.state_path()).get("model") or {}).get("code") or {}
+        if code.get("providerID") and code.get("modelID"):
+            return f"{code['providerID']}/{code['modelID']}"
+        return ""
 
     def launch_args(self, provider, env):
         return ["-m", self.models(provider)[0]]
@@ -781,13 +846,14 @@ class Copilot(Tool):
 
 
 ADAPTERS: dict[str, type[Tool]] = {
-    cls.name: cls for cls in (Claude, Codex, Kilo, Pi, Hermes, Copilot)
+    cls.name: cls for cls in (Claude, Codex, OpenCode, Kilo, Pi, Hermes, Copilot)
 }
 
 TOOL_ALIASES = {
     "cc": "claude",
     "claude-code": "claude",
     "cx": "codex",
+    "oc": "opencode",
     "k": "kilo",
     "kilocode": "kilo",
     "h": "hermes",

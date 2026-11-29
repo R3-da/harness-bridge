@@ -15,7 +15,7 @@ def test_env_beats_opencode_auth(catalog, go_key, monkeypatch):
 def test_opencode_auth_fallback(catalog, go_key):
     key, tried = credentials.resolve(catalog, "opencode-go")
     assert key == go_key
-    assert tried[-1].startswith("opencode auth.json")
+    assert tried[-1].startswith("opencode stored credential")
 
 
 def test_file_and_command_sources(home):
@@ -54,3 +54,17 @@ def test_malformed_keys_are_rejected_without_echo(bad):
     with pytest.raises(HBridgeError) as error:
         keystore.put("openrouter", bad)
     assert bad.strip() == "" or bad not in str(error.value)
+
+
+def test_opencode_2x_account_json(home, catalog):
+    data = home / ".local/share/opencode"
+    data.mkdir(parents=True)
+    (data / "account.json").write_text(json.dumps({
+        "version": 1,
+        "accounts": {
+            "old": {"credential": {"type": "api", "key": "stale"}},
+            "new": {"credential": {"type": "api", "key": "go-2x"}},
+        },
+        "active": {"opencode-go": "new"},
+    }))
+    assert credentials.require(catalog, "opencode-go", {}) == "go-2x"

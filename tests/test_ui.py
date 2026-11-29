@@ -66,7 +66,7 @@ def test_api_rejects_missing_token_and_foreign_host(server):
     assert request(server, "GET", "/api/state", host="evil.example:80")[0] == 403
     status, body = request(server, "GET", "/api/state")
     assert status == 200
-    assert {t["id"] for t in json.loads(body)["tools"]} == {"claude", "codex", "kilo", "pi", "hermes", "copilot"}
+    assert {t["id"] for t in json.loads(body)["tools"]} == {"claude", "codex", "opencode", "kilo", "pi", "hermes", "copilot"}
 
 
 def test_use_switches_and_returns_state(server, home):

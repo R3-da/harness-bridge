@@ -57,9 +57,10 @@ shim_names = ["openrouter", "or"]
 #   { env = "NAME" }                         an environment variable
 #   { file = "~/path" }                      a file holding the key
 #   { command = ["op", "read", "op://..."] } stdout of a command
-#   { opencode_auth = "opencode-go" }        an entry in OpenCode's auth.json
-#                                            (`opencode auth login` writes it;
-#                                            optional `path = "..."`)
+#   { opencode_auth = "opencode-go" }        a key `opencode auth login` stored
+#                                            (auth.json, or the active account
+#                                            in 2.x's account.json; optional
+#                                            `path = "..."`)
 # ---------------------------------------------------------------------------
 
 [credentials.opencode-go]
@@ -166,7 +167,36 @@ base_url = "https://openrouter.ai/api/v1"
 wire_api = "responses"
 
 # ---------------------------------------------------------------------------
-# Kilo: `hbridge use kilo <provider>` sets model/small_model in kilo.jsonc
+# OpenCode: `hbridge use opencode <provider>` sets model/small_model in
+# opencode.jsonc (the config outranks the TUI's recent list) and puts the
+# model first in that list in OpenCode's state file.
+# ---------------------------------------------------------------------------
+
+[tools.opencode]
+label = "OpenCode"
+binary = "opencode"
+subscription = "openai"
+# Interactive picker; choose "OpenAI" then "ChatGPT Plus/Pro". Login state is
+# read from OpenCode's auth.json.
+login = ["auth", "login"]
+
+[tools.opencode.providers.openai]
+model = "openai/gpt-5.4"
+small_model = "openai/gpt-5.4-mini"
+unset_env = ["OPENAI_API_KEY"]
+
+[tools.opencode.providers.go]
+model = "opencode-go/deepseek-v4.1-flash"
+small_model = "opencode-go/glm-5.3-flash"
+key_env = ["OPENCODE_API_KEY"]
+
+[tools.opencode.providers.openrouter]
+model = "openrouter/deepseek/deepseek-v4.1-flash"
+small_model = "openrouter/deepseek/deepseek-v4.1-flash"
+key_env = ["OPENROUTER_API_KEY"]
+
+# ---------------------------------------------------------------------------
+# Kilo:`hbridge use kilo <provider>` sets model/small_model in kilo.jsonc
 # and the active model in Kilo's state file (Kilo prefers the state file).
 # ---------------------------------------------------------------------------
 

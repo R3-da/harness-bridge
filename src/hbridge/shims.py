@@ -14,6 +14,7 @@ from hbridge.tools import ADAPTERS, SHIM_MARKER, is_shim, self_command
 DEFAULT_SWITCH = {
     "claude": "ccuse",
     "codex": "cxuse",
+    "opencode": "ocuse",
     "kilo": "kuse",
     "pi": "piuse",
     "hermes": "huse",

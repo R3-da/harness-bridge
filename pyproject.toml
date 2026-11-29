@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "harness-bridge"
 version = "0.1.0"
-description = "Switch Claude Code, Codex, Kilo, Pi and Hermes between subscriptions, OpenCode Go and OpenRouter from one catalog"
+description = "Switch Claude Code, Codex, OpenCode, Kilo, Pi, Hermes and Copilot between subscriptions, OpenCode Go and OpenRouter from one catalog"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

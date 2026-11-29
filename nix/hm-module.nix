@@ -64,7 +64,7 @@ in
       '';
       description = ''
         Harness packages to install and launch, keyed by tool name (`claude`,
-        `codex`, `kilo`, `pi`, `hermes`, `copilot`). hbridge runs them by store path,
+        `codex`, `opencode`, `kilo`, `pi`, `hermes`, `copilot`). hbridge runs them by store path,
         which {option}`programs.hbridge.shims.wrap` requires: the wrappers
         take over the profile's `claude`, `codex`, ... entries. The packages'
         other binaries stay on PATH.

@@ -143,6 +143,86 @@ def test_codex_default_launch_unsets_api_keys(home, catalog, monkeypatch):
     assert "CODEX_API_KEY" not in launch.env
 
 
+# --- OpenCode --------------------------------------------------------------
+
+def test_opencode_switch_updates_config_and_recent(home, catalog):
+    config = home / ".config/opencode/opencode.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"model": "openai/gpt-5.4", "mcp": {"x": {}}}')
+    state = home / ".local/state/opencode/model.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps({"recent": [{"providerID": "openai", "modelID": "gpt-5.4"}], "favorite": []}))
+    opencode = tools.get(catalog, "oc")
+
+    message = opencode.set("go")
+    assert str(config) in message
+    data = json.loads(config.read_text())
+    assert data["model"] == "opencode-go/deepseek-v4.1-flash"
+    assert data["small_model"] == "opencode-go/glm-5.3-flash"
+    assert data["mcp"] == {"x": {}}
+    saved = json.loads(state.read_text())
+    assert "model" not in saved  # Kilo-only key
+    assert saved["favorite"] == []
+    assert [item["providerID"] for item in saved["recent"]] == ["opencode-go", "openai"]
+    status = opencode.status()
+    assert (status.provider, status.detail) == ("go", "opencode-go/deepseek-v4.1-flash")
+
+
+def test_opencode_status_prefers_config_over_recent(home, catalog):
+    config = home / ".config/opencode/opencode.jsonc"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"model": "openrouter/minimax/minimax-m3"}')
+    state = home / ".local/state/opencode/model.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps({"recent": [{"providerID": "opencode-go", "modelID": "glm-5.3"}]}))
+    status = tools.get(catalog, "opencode").status()
+    assert (status.provider, status.detail) == ("openrouter", "openrouter/minimax/minimax-m3")
+
+
+def test_opencode_status_reads_2x_model_object(home, catalog):
+    config = home / ".config/opencode/opencode.jsonc"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"model": {"providerID": "opencode-go", "model": "kimi-k3"}}')
+    status = tools.get(catalog, "opencode").status()
+    assert (status.provider, status.detail) == ("go", "opencode-go/kimi-k3")
+
+
+def test_opencode_login_state_comes_from_stored_login(home, catalog):
+    opencode = tools.get(catalog, "opencode")
+    assert opencode.login_argv()[1:] == ["auth", "login"]
+    assert opencode.logged_in() is False
+    data = home / ".local/share/opencode"
+    data.mkdir(parents=True)
+    (data / "auth.json").write_text(json.dumps({"opencode-go": {"type": "api", "key": "k"}}))
+    assert opencode.logged_in() is False
+    # OpenCode 2.x: account.json with one active account per service.
+    (data / "account.json").write_text(json.dumps({
+        "version": 1,
+        "accounts": {"a1": {"id": "a1", "serviceID": "openai", "credential": {"type": "oauth"}}},
+        "active": {"openai": "a1"},
+    }))
+    assert opencode.logged_in() is True
+
+
+def test_opencode_one_shot_uses_inline_config(home, catalog, go_key, monkeypatch):
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", '{"theme": "x"}')
+    launch = tools.get(catalog, "opencode").launch("go", ["run", "x"])
+    assert launch.argv[1:] == ["run", "x"]  # 1.x: no --standalone
+    assert json.loads(launch.env["OPENCODE_CONFIG_CONTENT"]) == {
+        "theme": "x",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "small_model": "opencode-go/glm-5.3-flash",
+    }
+    assert launch.env["OPENCODE_API_KEY"] == go_key
+
+
+def test_opencode_2x_one_shot_runs_standalone(home, catalog, go_key):
+    binary = home / "bin" / "opencode"
+    binary.write_text("#!/bin/sh\necho '  --standalone   Run with a private server'\n")
+    launch = tools.get(catalog, "opencode").launch("go", ["run", "x"])
+    assert launch.argv[1:] == ["--standalone", "run", "x"]
+
+
 # --- Kilo ------------------------------------------------------------------
 
 def test_kilo_switch_updates_config_and_state(home, catalog):

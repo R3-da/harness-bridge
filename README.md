@@ -17,11 +17,12 @@
 
 ```console
 $ hbridge status
-claude  anthropic    default models
-codex   go           deepseek-v4.1-flash
-kilo    go           opencode-go/deepseek-v4.1-flash
-pi      openai       openai-codex/gpt-5.4
-hermes  openrouter   openrouter/deepseek/deepseek-v4.1-flash
+claude    anthropic    default models
+codex     go           deepseek-v4.1-flash
+opencode  openai       openai/gpt-5.4
+kilo      go           opencode-go/deepseek-v4.1-flash
+pi        openai       openai-codex/gpt-5.4
+hermes    openrouter   openrouter/deepseek/deepseek-v4.1-flash
 
 $ cxuse go            # Codex on OpenCode Go from now on (desktop app included)
 $ ccuse sub           # Claude Code back on the Claude subscription
@@ -29,7 +30,7 @@ $ kilo-or             # one Kilo session on OpenRouter; config untouched
 ```
 
 Supported harnesses: **Claude Code**, **Codex** (CLI, TUI and the ChatGPT
-desktop app), **Kilo**, **Pi**, **Hermes** and **GitHub Copilot CLI**. No dependencies beyond
+desktop app), **OpenCode**, **Kilo**, **Pi**, **Hermes** and **GitHub Copilot CLI**. No dependencies beyond
 Python 3.11+.
 
 ## Why
@@ -83,7 +84,7 @@ hbridge install-shims [--dir D] [--wrap] [tool...]
 hbridge uninstall-shims [--dir D]
 ```
 
-Tools: `claude` (`cc`), `codex` (`cx`), `kilo` (`k`), `pi`, `hermes` (`h`),
+Tools: `claude` (`cc`), `codex` (`cx`), `opencode` (`oc`), `kilo` (`k`), `pi`, `hermes` (`h`),
 `copilot` (`cp`).
 Providers: `anthropic`, `openai`, `github` (`copilot`), `go` (`opencode-go`),
 `openrouter` (`or`).
@@ -95,7 +96,7 @@ Providers: `anthropic`, `openai`, `github` (`copilot`), `go` (`opencode-go`),
 
 | Shim | Runs |
 | --- | --- |
-| `ccuse`, `cxuse`, `kuse`, `piuse`, `huse`, `cpuse` | `hbridge use <tool> "$@"` |
+| `ccuse`, `cxuse`, `ocuse`, `kuse`, `piuse`, `huse`, `cpuse` | `hbridge use <tool> "$@"` |
 | `<tool>-<provider>`, e.g. `claude-go`, `codex-or`, `kilo-openai` | `hbridge run <tool> <provider> -- "$@"` |
 | with `--wrap`: `claude`, `codex`, … | `hbridge run <tool> default -- "$@"` |
 
@@ -215,6 +216,17 @@ What each permanent switch edits, and the traps it handles:
   Each entry copies the shape of a model from `codex debug models --bundled`,
   so it keeps working across Codex releases. Switching to a provider without
   `models` removes the line; a `model_catalog_json` of your own is kept.
+- **OpenCode**. Edits `opencode.jsonc` (or `opencode.json`) under
+  `$XDG_CONFIG_HOME/opencode` (`model`, `small_model`), which OpenCode prefers
+  over its recently used models, and moves the model to the top of that list
+  in `$XDG_STATE_HOME/opencode/model.json`. Comments are handled as for Kilo.
+  OpenCode 2.x reads these legacy keys and converts them itself. One-shots
+  pass the model as inline config (`OPENCODE_CONFIG_CONTENT`), since 2.x has
+  no top-level `--model`, and add `--standalone` when the binary has it: a
+  2.x session otherwise attaches to the shared background service, which
+  never sees the one-shot's key or model. `hbridge login opencode` runs
+  `opencode auth login`; pick OpenAI, then ChatGPT Plus/Pro. Login state and
+  stored keys are read from `auth.json` (1.x) or `account.json` (2.x).
 - **Kilo**. Edits `kilo.jsonc` (or `kilo.json`) under `$XDG_CONFIG_HOME/kilo`
   (`model`, `small_model`) and the active model in
   `$XDG_STATE_HOME/kilo/model.json`, which Kilo prefers over the config. A
