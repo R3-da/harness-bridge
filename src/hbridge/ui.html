@@ -508,11 +508,24 @@ function cable(toolId, from, tip, angle, stroke, cls) {
     + `<path class="cord" d="${d}" stroke="${stroke}"/>${plugSvg(tip, angle, stroke)}</g>`;
 }
 
-// Socket centres of a provider's outlet: one per plug, at least one.
+const OUTLET_TOP = 24;       // first socket, level with the provider's title
+const OUTLET_PAD = 22;      // room under the last socket, inside the card
+
+// Socket centres of a provider's outlet: one per plug, at least one. The first
+// socket never moves, so adding a plug leaves the others where they are.
 function sockets(providerEl, count) {
-  const edge = portCenter(providerEl, "left");
-  const n = Math.max(1, count);
-  return Array.from({ length: n }, (_, i) => ({ x: edge.x, y: Math.round(edge.y + i * PITCH) }));
+  const board = $("board").getBoundingClientRect();
+  const rect = providerEl.getBoundingClientRect();
+  const x = rect.left - board.left;
+  const top = rect.top - board.top + OUTLET_TOP;
+  return Array.from({ length: Math.max(1, count) }, (_, i) => ({ x, y: Math.round(top + i * PITCH) }));
+}
+
+// A provider card grows with its outlet, like a longer power strip: room for
+// every plug in it plus one free socket, so a plug dragged over it fits
+// without the card resizing under the pointer.
+function fitOutlet(providerEl, plugs) {
+  providerEl.style.minHeight = `${OUTLET_TOP + plugs * PITCH + OUTLET_PAD}px`;
 }
 
 function outletSvg(edgeX, points, stroke) {
@@ -561,6 +574,16 @@ function drawLinks() {
     order.set(provider.id, list);
     plugged.set(provider.id, list.map((id) =>
       id === dragging && drag.over !== provider.id ? null : id));   // null = reserved, empty
+  }
+
+  // Size every card before measuring any socket: a taller card moves the
+  // ones below it.
+  for (const provider of state.providers) {
+    const providerEl = document.querySelector(`.provider[data-provider="${provider.id}"]`);
+    if (!providerEl) continue;
+    const plugs = state.tools.filter((t) => t.installed
+      && (pending && pending.tool === t.id ? pending.provider : t.provider) === provider.id).length;
+    fitOutlet(providerEl, plugs);
   }
 
   const socketOf = new Map();
