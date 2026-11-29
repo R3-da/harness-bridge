@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import secrets
 import threading
 import webbrowser
@@ -38,11 +39,19 @@ def _one_shot(catalog: Catalog, tool: str, provider: str) -> str:
     return f"{prefix}-{min(names, key=len)}"
 
 
+def user_home() -> str:
+    """The account's real home, even when $HOME points at a sandbox."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return str(Path.home())
+
+
 def display(text: str | None) -> str | None:
-    """Show paths under the home directory as ~/..."""
+    """Show paths under the real home directory as ~/... (sandbox paths stay full)."""
     if not text:
         return text
-    home = str(Path.home())
+    home = user_home()
     return text.replace(home + "/", "~/") if home not in ("", "/") else text
 
 
@@ -115,7 +124,8 @@ def build_state(catalog: Catalog) -> dict[str, Any]:
         "version": __version__,
         "catalog": [display(source) for source in catalog.sources],
         "catalog_missing": [display(source) for source in catalog.missing],
-        "home": str(Path.home()),
+        "home": user_home(),
+        "sandbox": str(Path.home()) if str(Path.home()) != user_home() else None,
         "providers": providers,
         "tools": harnesses,
     }

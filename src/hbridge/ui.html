@@ -186,6 +186,7 @@ button.card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
 </header>
 <main>
   <div id="banner"></div>
+  <div id="sandbox"></div>
   <div class="board" id="board">
     <svg class="links" id="links" aria-hidden="true"></svg>
     <section class="col col-tools" aria-label="Harnesses"><h2>Harnesses</h2><div class="col" id="tools"></div></section>
@@ -254,6 +255,9 @@ function render() {
   providers.replaceChildren(...state.providers.map(providerCard));
   renderDetail();
   renderWhere();
+  $("sandbox").replaceChildren(state.sandbox ? el("div", { class: "banner" },
+    "Sandbox: harness configs are read and written under ", el("span", { class: "mono" }, state.sandbox),
+    ". Your real configs are untouched.") : "");
   markTargets();
   drawLinks();
 }
@@ -331,6 +335,7 @@ function renderWhere() {
     [i === 0 ? "catalog" : "", source, true]);
   for (const missing of state.catalog_missing || []) entries.push(["", missing, false]);
   entries.push(["~ means", state.home, true]);
+  if (state.sandbox) entries.push(["sandbox", state.sandbox, true]);
   $("where").replaceChildren(pathList(entries));
 }
 

@@ -92,7 +92,8 @@ def test_use_errors(server, home):
     assert request(server, "POST", "/api/use", body={"tool": "codex", "provider": "go"}, token=False)[0] == 403
 
 
-def test_paths_are_shown_relative_to_home(home):
+def test_paths_are_shown_relative_to_home(home, monkeypatch):
+    monkeypatch.setattr(ui, "user_home", lambda: str(home))
     state = ui.build_state(Catalog.load())
     codex = next(t for t in state["tools"] if t["id"] == "codex")
     assert codex["config"] == "~/.codex/config.toml"
@@ -104,8 +105,14 @@ def test_state_lists_files_and_key_lookup(home):
     by_id = {t["id"]: t for t in state["tools"]}
     kilo_files = {f["label"]: f for f in by_id["kilo"]["files"]}
     assert set(kilo_files) == {"config", "model state"}
-    assert kilo_files["model state"]["path"] == "~/.local/state/kilo/model.json"
+    assert kilo_files["model state"]["path"] == str(home / ".local/state/kilo/model.json")
     assert kilo_files["model state"]["exists"] is False
     go = next(p for p in state["providers"] if p["id"] == "go")
     assert go["has_key"] is False and go["key_tried"]
-    assert state["home"] == str(home)
+    assert state["sandbox"] == str(home)  # $HOME differs from the account home
+
+
+def test_sandbox_paths_are_not_shown_as_home(home):
+    state = ui.build_state(Catalog.load())
+    codex = next(t for t in state["tools"] if t["id"] == "codex")
+    assert codex["config"] == str(home / ".codex" / "config.toml")
