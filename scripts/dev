@@ -24,11 +24,21 @@ case "${1:-}" in
     ;;
 esac
 
-if [ ! -d "$sandbox" ]; then
-  # Seed with a copy of your real catalog so binary paths and keys resolve.
-  mkdir -p "$sandbox/.config/hbridge"
-  real_catalog="${HBRIDGE_CATALOG:-${XDG_CONFIG_HOME:-$HOME/.config}/hbridge/catalog.toml}"
-  [ -f "$real_catalog" ] && cp "$real_catalog" "$sandbox/.config/hbridge/catalog.toml"
+# The sandbox catalog includes your real one (read-only), so binary paths,
+# keys and models stay current. Add sandbox-only overrides below the marker.
+marker="# hbridge dev sandbox catalog"
+real_catalog="${HBRIDGE_CATALOG:-${XDG_CONFIG_HOME:-$HOME/.config}/hbridge/catalog.toml}"
+sandbox_catalog="$sandbox/.config/hbridge/catalog.toml"
+mkdir -p "$(dirname "$sandbox_catalog")"
+if ! head -n 1 "$sandbox_catalog" 2>/dev/null | grep -qxF "$marker"; then
+  # Older sandboxes held a stale copy of the real catalog; keep it as a backup.
+  [ -f "$sandbox_catalog" ] && mv "$sandbox_catalog" "$sandbox_catalog.bak"
+  {
+    echo "$marker"
+    [ -f "$real_catalog" ] && echo "include = [\"$real_catalog\"]"
+    echo
+    echo "# Sandbox-only overrides go below."
+  } > "$sandbox_catalog"
 fi
 export HOME="$sandbox"
 export XDG_CONFIG_HOME="$sandbox/.config"
