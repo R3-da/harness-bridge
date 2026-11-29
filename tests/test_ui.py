@@ -188,3 +188,16 @@ def test_login_that_fails_later_reports_why(server, home):
     codex = next(t for t in json.loads(body)["tools"] if t["id"] == "codex")
     assert codex["login"]["running"] is False
     assert "keychain cannot be found" in codex["login"]["error"]
+
+
+def test_page_warns_when_hbridge_was_updated(monkeypatch, tmp_path):
+    from hbridge import ui
+    old = "/nix/store/aaa-harness-bridge-0.1.0/lib/python3/site-packages/hbridge/ui.py"
+    monkeypatch.setattr(ui, "__file__", old)
+    monkeypatch.setattr(ui.os.path, "realpath", lambda p: str(p))
+    monkeypatch.setattr(ui.shutil, "which", lambda name: "/nix/store/bbb-harness-bridge-0.1.0/bin/hbridge")
+    assert ui.outdated_by() == "/nix/store/bbb-harness-bridge-0.1.0"
+    monkeypatch.setattr(ui.shutil, "which", lambda name: "/nix/store/aaa-harness-bridge-0.1.0/bin/hbridge")
+    assert ui.outdated_by() is None
+    monkeypatch.setattr(ui, "__file__", "/home/me/src/hbridge/ui.py")  # dev checkout
+    assert ui.outdated_by() is None

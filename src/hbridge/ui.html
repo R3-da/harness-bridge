@@ -309,9 +309,13 @@ function render() {
   providers.replaceChildren(...state.providers.map(providerCard));
   renderDetail();
   renderWhere();
-  $("sandbox").replaceChildren(state.sandbox ? el("div", { class: "banner" },
-    "Sandbox: harness configs are read and written under ", el("span", { class: "mono" }, state.sandbox),
-    ". Your real configs are untouched.") : "");
+  $("sandbox").replaceChildren(
+    state.outdated_by ? el("div", { class: "banner" },
+      "hbridge was updated after this page started, so links made here use the old version. Stop ",
+      el("code", {}, "hbridge ui"), " and start it again.") : "",
+    state.sandbox ? el("div", { class: "banner" },
+      "Sandbox: harness configs are read and written under ", el("span", { class: "mono" }, state.sandbox),
+      ". Your real configs are untouched.") : "");
   markTargets();
   drawLinks();
 }

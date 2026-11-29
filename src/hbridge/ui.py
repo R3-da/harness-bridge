@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import time
@@ -211,9 +212,32 @@ def build_state(
         "home": user_home(),
         "keystore": store,
         "sandbox": str(Path.home()) if str(Path.home()) != user_home() else None,
+        "outdated_by": outdated_by(),
         "providers": providers,
         "tools": harnesses,
     }
+
+
+def _store_package(path: str | os.PathLike[str]) -> str | None:
+    """The /nix/store/<hash>-<name> directory a path lives in, if any."""
+    parts = Path(os.path.realpath(path)).parts
+    if len(parts) > 3 and parts[1:3] == ("nix", "store"):
+        return str(Path(*parts[:4]))
+    return None
+
+
+def outdated_by() -> str | None:
+    """The newer installed hbridge, when this page runs an older build.
+
+    `hbridge ui` keeps running across a package update, and an old page
+    would keep switching with old code. Only Nix store builds are compared.
+    """
+    running = _store_package(__file__)
+    installed = shutil.which("hbridge")
+    if not running or not installed:
+        return None
+    current = _store_package(installed)
+    return current if current and current != running else None
 
 
 class Login:
