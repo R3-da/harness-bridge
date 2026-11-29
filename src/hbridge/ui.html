@@ -421,7 +421,7 @@ function cable(toolId, from, tip, angle, stroke, cls) {
 function sockets(providerEl, count) {
   const edge = portCenter(providerEl, "left");
   const n = Math.max(1, count);
-  return Array.from({ length: n }, (_, i) => ({ x: edge.x, y: Math.round(edge.y + (i - (n - 1) / 2) * PITCH) }));
+  return Array.from({ length: n }, (_, i) => ({ x: edge.x, y: Math.round(edge.y + i * PITCH) }));
 }
 
 function outletSvg(edgeX, points, stroke) {
@@ -437,62 +437,96 @@ function outletSvg(edgeX, points, stroke) {
   return out;
 }
 
-function drawLinks(pointer) {
+// Where each plug is drawn right now; plugs glide toward where they belong.
+const shown = new Map();     // tool id -> {x, y, angle}
+let frame = 0;
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function drawLinks() {
   if (!state) return;
   const svg = $("links");
-  const plugged = new Map();   // provider id -> tool ids, in board order
-  const cables = [];
-  const boots = [];
+  const dragging = drag?.moved ? drag.tool : null;
+  const plugged = new Map();   // provider id -> tool ids (null = a reserved empty socket)
 
   for (const tool of state.tools) {
     if (!tool.installed) continue;
-    const dragging = drag?.moved && drag.tool === tool.id;
-    const target = dragging ? drag.over : pending && pending.tool === tool.id ? pending.provider : tool.provider;
+    let target = pending && pending.tool === tool.id ? pending.provider : tool.provider;
+    if (tool.id === dragging) {
+      // Keep the socket it came from, so the other plugs in that outlet stay put.
+      if (target && drag.over !== target) {
+        if (!plugged.has(target)) plugged.set(target, []);
+        plugged.get(target).push(null);
+      }
+      if (drag.over && drag.over !== target) {
+        if (!plugged.has(drag.over)) plugged.set(drag.over, []);
+        plugged.get(drag.over).push(tool.id);  // the next free socket
+        continue;
+      }
+      if (!drag.over) continue;
+    }
     if (target && document.querySelector(`.provider[data-provider="${target}"]`)) {
       if (!plugged.has(target)) plugged.set(target, []);
       plugged.get(target).push(tool.id);
     }
   }
 
-  const socketOf = new Map();  // tool id -> socket point
+  const socketOf = new Map();
   const outlets = [];
   for (const provider of state.providers) {
     const providerEl = document.querySelector(`.provider[data-provider="${provider.id}"]`);
     if (!providerEl) continue;
-    const tools = plugged.get(provider.id) || [];
-    const points = sockets(providerEl, tools.length);
-    tools.forEach((id, i) => socketOf.set(id, points[i]));
-    outlets.push(outletSvg(portCenter(providerEl, "left").x, points, tools.length ? color(provider.id) : null));
+    const ids = plugged.get(provider.id) || [];
+    const points = sockets(providerEl, ids.length);
+    ids.forEach((id, i) => { if (id) socketOf.set(id, { point: points[i], provider: provider.id }); });
+    const live = ids.some(Boolean) ? color(provider.id) : null;
+    outlets.push(outletSvg(portCenter(providerEl, "left").x, points, live));
   }
 
+  const cables = [];
+  const boots = [];
+  let moving = false;
   for (const tool of state.tools) {
     if (!tool.installed) continue;
     const toolCardEl = document.querySelector(`.tool[data-tool="${tool.id}"]`);
     if (!toolCardEl) continue;
     const edge = portCenter(toolCardEl, "right");
-    // Strain-relief boot where the cord leaves the harness card.
     boots.push(`<rect class="shell" x="${edge.x - 3}" y="${edge.y - 5}" width="9" height="10" rx="2.5"/>`);
     const from = { x: edge.x + 6, y: edge.y };
-    const dragging = drag?.moved && drag.tool === tool.id;
     const socket = socketOf.get(tool.id);
     const isPending = pending && pending.tool === tool.id;
+    const held = tool.id === dragging && !socket;
 
+    let want, stroke, cls;
     if (socket) {
-      const tip = { x: socket.x - SHELL_W + 4 + INSERT, y: socket.y };
-      const target = dragging ? drag.over : isPending ? pending.provider : tool.provider;
-      cables.push(cable(tool.id, from, tip, 0, color(target), (isPending ? "pending" : "") + (dragging ? " drag" : "")));
-    } else if (dragging) {
-      const tip = pointer || from;
-      const angle = Math.max(-0.9, Math.min(0.9, Math.atan2(tip.y - from.y, Math.max(60, tip.x - from.x))));
-      cables.push(cable(tool.id, from, tip, angle, color(tool.provider), "drag"));
+      want = { x: socket.point.x - SHELL_W + 4 + INSERT, y: socket.point.y, angle: 0 };
+      stroke = color(socket.provider);
+      cls = isPending ? "pending" : "";
+    } else if (held) {
+      const tip = drag.pointer || from;
+      want = { ...tip, angle: Math.max(-0.9, Math.min(0.9, Math.atan2(tip.y - from.y, Math.max(60, tip.x - from.x)))) };
+      stroke = tool.provider ? color(tool.provider) : "var(--muted)";
+      cls = "";
     } else {
-      // Unplugged: the plug hangs straight down off the card's edge.
-      const tip = { x: from.x + 20, y: from.y + 42 };
-      cables.push(cable(tool.id, from, tip, Math.PI / 2, "var(--muted)", "loose"));
+      want = { x: from.x + 20, y: from.y + 42, angle: Math.PI / 2 };   // hangs off the card
+      stroke = "var(--muted)";
+      cls = "loose";
     }
+    if (tool.id === dragging) cls += " drag";
+
+    // A held plug follows the pointer exactly; everything else glides into place.
+    let now = shown.get(tool.id);
+    if (!now || held || calm.matches) now = want;
+    else {
+      const k = 0.3;
+      now = { x: now.x + (want.x - now.x) * k, y: now.y + (want.y - now.y) * k, angle: now.angle + (want.angle - now.angle) * k };
+      if (Math.hypot(want.x - now.x, want.y - now.y) < 0.4 && Math.abs(want.angle - now.angle) < 0.01) now = want;
+      else moving = true;
+    }
+    shown.set(tool.id, now);
+    cables.push(cable(tool.id, from, now, now.angle, stroke, cls));
   }
-  // Outlets go on top, so inserted prong tips disappear into them.
   svg.innerHTML = cables.join("") + boots.join("") + outlets.join("");
+  if (moving && !frame) frame = requestAnimationFrame(() => { frame = 0; drawLinks(); });
 }
 
 function highlight(toolId) {
@@ -546,10 +580,13 @@ document.addEventListener("pointermove", (event) => {
     markTargets();
   }
   const over = providerUnder(event);
-  const valid = over && document.querySelector(`.provider[data-provider="${over}"]`)?.classList.contains("valid");
+  const home = toolById(drag.tool)?.provider;
+  const valid = over && (over === home
+    || document.querySelector(`.provider[data-provider="${over}"]`)?.classList.contains("valid"));
   drag.over = valid ? over : null;
+  drag.pointer = boardPoint(event);
   for (const card of document.querySelectorAll(".provider")) card.classList.toggle("over", card.dataset.provider === drag.over);
-  drawLinks(boardPoint(event));
+  drawLinks();
 });
 
 document.addEventListener("pointerup", (event) => {
@@ -560,16 +597,27 @@ document.addEventListener("pointerup", (event) => {
   document.querySelectorAll(".provider.over").forEach((c) => c.classList.remove("over"));
   document.querySelector(".tool.dragging")?.classList.remove("dragging");
   if (!moved) { toggleSelect(tool); return; }
-  const target = over || providerUnder(event);
   markTargets();
-  if (target) link(tool, target); else drawLinks();
+  const current = toolById(tool)?.provider;
+  if (over && over !== current) { link(tool, over); return; }
+  const under = providerUnder(event);
+  // Dropped on a provider it can't use: say why, then the plug springs back.
+  if (!over && under && under !== current) toast(`${toolById(tool).label} can't use ${providerById(under).label}.`, true);
+  drawLinks();
 });
 
-document.addEventListener("pointercancel", () => { drag = null; document.body.classList.remove("plugging"); render(); });
+document.addEventListener("pointercancel", () => {
+  drag = null;
+  document.body.classList.remove("plugging");
+  document.querySelectorAll(".provider.over").forEach((c) => c.classList.remove("over"));
+  document.querySelector(".tool.dragging")?.classList.remove("dragging");
+  markTargets();
+  drawLinks();
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && selected) { selected = null; render(); }
 });
-window.addEventListener("resize", () => drawLinks());
+window.addEventListener("resize", () => { shown.clear(); drawLinks(); });
 
 async function link(toolId, providerId) {
   const tool = toolById(toolId);
