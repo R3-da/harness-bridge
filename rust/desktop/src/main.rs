@@ -283,11 +283,13 @@ fn main() {
 
     let last: Arc<Mutex<Option<Snapshot>>> = Arc::new(Mutex::new(None));
     let open_url = url.clone();
+    let reopen_url = url.clone();
     let app = tauri::Builder::default()
         .setup({
             let last = Arc::clone(&last);
             move |app| {
-                // A menu bar app: no Dock icon until a window needs one.
+                // A menu bar app, never in the Dock (Info.plist also sets
+                // LSUIElement, so it does not flash there at launch).
                 #[cfg(target_os = "macos")]
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
@@ -333,12 +335,15 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to start Harness Bridge");
 
-    app.run(|_app, event| {
+    app.run(move |app, event| match event {
         // Closing the routing window keeps the menu bar app running.
-        if let RunEvent::ExitRequested { api, code, .. } = event {
-            if code.is_none() {
-                api.prevent_exit();
-            }
+        RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
+        // Opening the app again while it runs (Finder, `open`) shows the
+        // routing page: a way in when the menu bar has no room for the icon.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => open_window(app, &reopen_url),
+        _ => {
+            let _ = (app, &reopen_url);
         }
     });
 }
