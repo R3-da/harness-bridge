@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+All 0.x releases are **alpha**: commands, the catalog format and the files
+hbridge writes may change between minor versions.
+
 ## [Unreleased]
 
 ### Changed

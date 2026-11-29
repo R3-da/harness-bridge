@@ -8,6 +8,7 @@
   <a href="https://github.com/R3-da/harness-bridge/actions/workflows/ci.yml"><img src="https://github.com/R3-da/harness-bridge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg" alt="macOS and Linux">
+  <a href="https://github.com/R3-da/harness-bridge/releases"><img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha"></a>
 </p>
 
 <p align="center">
@@ -15,6 +16,12 @@
   harnesses at the provider you want: their own subscription, an
   <strong>OpenCode Go</strong> subscription, or <strong>OpenRouter</strong>.
 </p>
+
+> [!WARNING]
+> **Alpha.** harness-bridge works day to day, but commands, the catalog format
+> and the files it writes can still change between releases, and harnesses
+> change their own config formats often. Check `hbridge status` after
+> upgrading a harness, and expect rough edges.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
