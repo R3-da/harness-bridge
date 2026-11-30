@@ -176,9 +176,7 @@ jobs:
             echo
             awk -v v="$version" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} /^\[/ {f=0} f' CHANGELOG.md \
               | sed 's/^### /## /'
-            echo '## Downloads'
-            echo
-            echo 'See [Install](https://github.com/${{ github.repository }}#install) in the README.'
+            sed "s/@TAG@/$TAG/g; s/@VERSION@/$version/g" .github/release-downloads.md
           } > notes.md
           gh release create "$TAG" --verify-tag --prerelease --title "$TAG (alpha)" --notes-file notes.md
       - name: upload
