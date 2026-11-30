@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -38,7 +37,12 @@ pub fn display(text: &str) -> String {
     if home.is_empty() || home == "/" {
         return text.to_string();
     }
-    text.replace(&format!("{home}/"), "~/")
+    let shown = text.replace(&format!("{home}/"), "~/");
+    if cfg!(windows) {
+        shown.replace(&format!("{home}\\"), "~\\")
+    } else {
+        shown
+    }
 }
 
 fn one_shot(catalog: &Catalog, tool: &str, provider: &str) -> String {
@@ -152,12 +156,9 @@ impl Login {
         let log = std::env::temp_dir().join(format!("hbridge-login-{suffix}.log"));
         let file = fs::File::create(&log).map_err(|e| Error(format!("cannot capture the login: {e}")))?;
         let err = file.try_clone().map_err(|e| Error(e.to_string()))?;
-        let child = Command::new(&argv[0])
-            .args(&argv[1..])
-            .stdin(Stdio::null())
-            .stdout(file)
-            .stderr(err)
-            .process_group(0)
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]).stdin(Stdio::null()).stdout(file).stderr(err);
+        let child = crate::sys::detach(&mut command)
             .spawn()
             .map_err(|e| Error(format!("cannot start {}: {e}", argv[0])))?;
         Ok(Login { child, log, code: None })
@@ -646,8 +647,7 @@ fn start_login(catalog: &Catalog, body: &Map<String, Value>, logins: &mut LoginT
 }
 
 fn open_browser(url: &str) {
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = Command::new(opener).arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    crate::sys::open_url(url);
 }
 
 /// Bind the server; the caller decides how to run it.

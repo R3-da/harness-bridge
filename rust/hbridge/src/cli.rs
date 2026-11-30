@@ -1,7 +1,6 @@
 //! The `hbridge` command line.
 
 use std::io::{IsTerminal, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -11,6 +10,7 @@ use crate::catalog::{user_catalog_path, Catalog};
 use crate::credentials;
 use crate::keystore;
 use crate::shims;
+use crate::sys;
 use crate::tools::{self, canonical_name, which_harness};
 use crate::util::{expand, process_env, shell_split};
 use crate::{bail, Error, Result, VERSION};
@@ -355,7 +355,8 @@ fn cmd_run(global: &Global, tool: &str, rest: &[String], print: bool) -> Result<
         println!("{}", crate::files::to_json_indent(&report, 2));
         return Ok(0);
     }
-    let error = Command::new(&launch.argv[0]).args(&launch.argv[1..]).env_clear().envs(&launch.env).exec();
+    let error =
+        sys::exec(Command::new(&launch.argv[0]).args(&launch.argv[1..]).env_clear().envs(&launch.env));
     bail!("cannot run {}: {error}", launch.argv[0])
 }
 
@@ -394,7 +395,8 @@ fn cmd_key(global: &Global, words: &[String]) -> Result<i32> {
         }
         "set" => {
             let value = if std::io::stdin().is_terminal() {
-                read_hidden(&format!("{name} key (input hidden): "))?
+                sys::read_hidden(&format!("{name} key (input hidden): "))
+                    .map_err(|e| Error(format!("cannot read the key: {e}")))?
             } else {
                 let mut text = String::new();
                 std::io::stdin()
@@ -415,42 +417,13 @@ fn cmd_key(global: &Global, words: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-/// Read a line from the terminal without echoing it, like `getpass`.
-fn read_hidden(prompt: &str) -> Result<String> {
-    use std::os::fd::AsRawFd;
-    let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty");
-    let (mut reader, fd): (Box<dyn std::io::BufRead>, i32) = match &tty {
-        Ok(file) => (
-            Box::new(std::io::BufReader::new(file.try_clone().map_err(|e| Error(e.to_string()))?)),
-            file.as_raw_fd(),
-        ),
-        Err(_) => (Box::new(std::io::stdin().lock()), std::io::stdin().as_raw_fd()),
-    };
-    eprint!("{prompt}");
-    let mut old: libc::termios = unsafe { std::mem::zeroed() };
-    let have_term = unsafe { libc::tcgetattr(fd, &mut old) } == 0;
-    if have_term {
-        let mut quiet = old;
-        quiet.c_lflag &= !libc::ECHO;
-        unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &quiet) };
-    }
-    let mut line = String::new();
-    let result = reader.read_line(&mut line);
-    if have_term {
-        unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &old) };
-    }
-    eprintln!();
-    result.map_err(|e| Error(format!("cannot read the key: {e}")))?;
-    Ok(line)
-}
-
 fn cmd_login(global: &Global, tool: &str) -> Result<i32> {
     let catalog = global.catalog()?;
     let tool = tools::get(&catalog, canonical_name(tool))?;
     let Some(argv) = tool.login_argv() else {
         bail!("{} has no login command in the catalog (or is not installed)", tool.name);
     };
-    let error = Command::new(&argv[0]).args(&argv[1..]).exec();
+    let error = sys::exec(Command::new(&argv[0]).args(&argv[1..]));
     bail!("cannot run {}: {error}", argv[0])
 }
 
@@ -590,8 +563,10 @@ fn cmd_install_shims(
     let names: Vec<String> =
         written.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
     println!("  {}", names.join(" "));
-    let on_path =
-        std::env::var("PATH").unwrap_or_default().split(':').any(|d| d == directory.to_string_lossy());
+    let on_path = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(sys::PATH_SEPARATOR)
+        .any(|d| d == directory.to_string_lossy());
     if !on_path {
         println!("note: {} is not on PATH", directory.display());
     }

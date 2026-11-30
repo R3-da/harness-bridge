@@ -9,6 +9,14 @@ hbridge writes may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **Windows (experimental):** the CLI and desktop app build for Windows, with
+  `.cmd` shims, and releases include a `.zip`, an `.msi` and an NSIS
+  installer. Untested on a real Windows machine so far.
+- Releases include prebuilt CLI binaries and desktop app packages for macOS
+  (universal) and Linux (x86_64, arm64), with `SHA256SUMS`.
+
 ### Changed
 
 - The behaviour spec is now Rust integration tests (`rust/hbridge/tests`), so

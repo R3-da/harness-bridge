@@ -11,6 +11,7 @@ pub mod error;
 pub mod files;
 pub mod keystore;
 pub mod shims;
+pub mod sys;
 pub mod tools;
 pub mod ui;
 pub mod util;

@@ -47,6 +47,38 @@ jobs:
       - name: cargo test
         run: nix develop -c cargo test --manifest-path rust/Cargo.toml -p hbridge
 
+  # Windows support is experimental and Nix doesn't run there, so this job
+  # uses the runner's Rust. The black-box tests drive shell-script fakes and
+  # only run on macOS and Linux; the unit tests run here.
+  windows:
+    name: build + unit tests (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: clippy
+        run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: cargo test
+        run: cargo test --manifest-path rust/Cargo.toml -p hbridge
+      - name: smoke test
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cargo build --manifest-path rust/Cargo.toml -p hbridge
+          hb=rust/target/debug/hbridge.exe
+          $hb --version
+          $hb status
+          $hb doctor || true
+          $hb install-shims --dir "$RUNNER_TEMP/shims"
+          ls "$RUNNER_TEMP/shims"
+          cat "$RUNNER_TEMP/shims/cxuse.cmd"
+
   nix:
     name: nix flake check (${{ matrix.os }})
     strategy:

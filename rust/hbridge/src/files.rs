@@ -9,7 +9,6 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -23,15 +22,15 @@ pub fn atomic_write(path: &Path, text: &str) -> Result<()> {
     let target = realpath(path);
     let dir = target.parent().unwrap_or(Path::new("/")).to_path_buf();
     fs::create_dir_all(&dir).map_err(|e| Error(format!("cannot create {}: {e}", dir.display())))?;
-    let mode = fs::metadata(&target).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o644);
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let suffix: String = random_bytes(6).iter().map(|b| format!("{b:02x}")).collect();
     let temporary = dir.join(format!(".{name}.{suffix}"));
     let result = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
+        let mut file = crate::sys::create_private(&temporary)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
+        drop(file);
+        crate::sys::copy_permissions(&target, &temporary)?;
         fs::rename(&temporary, &target)
     })();
     if result.is_err() {

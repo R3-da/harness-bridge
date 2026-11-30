@@ -10,8 +10,6 @@
 //! errors or config files.
 
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -141,18 +139,8 @@ pub fn put(name: &str, key: &str) -> Result<String> {
         Backend::File => {
             let directory = dir();
             let io = |e: std::io::Error| Error(format!("cannot save the key: {e}"));
-            fs::create_dir_all(&directory).map_err(io)?;
-            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).map_err(io)?;
-            let path = directory.join(name);
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&path)
-                .map_err(io)?;
-            file.write_all(format!("{key}\n").as_bytes()).map_err(io)?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(io)?;
+            crate::sys::create_private_dir(&directory).map_err(io)?;
+            crate::sys::write_private(&directory.join(name), format!("{key}\n").as_bytes()).map_err(io)?;
         }
     }
     Ok(describe())

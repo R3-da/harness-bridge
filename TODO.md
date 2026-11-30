@@ -27,4 +27,6 @@ Open work, roughly in order. Done items move to [CHANGELOG.md](CHANGELOG.md).
       line, Claude Code's `modelUsage`, Hermes's `init` event).
 - [ ] Releases: prebuilt binaries on GitHub releases, and `cargo install
       hbridge` from crates.io.
-- [ ] Native Windows support (the shims are POSIX shell scripts today).
+- [ ] Windows, beyond experimental: test on a real machine, run the
+      black-box tests there (they use shell-script fakes today), keys in
+      Credential Manager, desktop notifications.

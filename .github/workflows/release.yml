@@ -34,6 +34,8 @@ jobs:
           - { name: x86_64-linux, os: ubuntu-latest, targets: x86_64-unknown-linux-musl }
           - { name: aarch64-linux, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl }
           - { name: universal-macos, os: macos-latest, targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+          # Experimental: builds, but untested on a real Windows machine.
+          - { name: x86_64-windows, os: windows-latest, targets: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -52,26 +54,31 @@ jobs:
           set -euo pipefail
           IFS=, read -ra targets <<< "${{ matrix.targets }}"
           for t in "${targets[@]}"; do cargo build --release --locked -p hbridge --target "$t"; done
+          exe=hbridge; [ "$RUNNER_OS" = Windows ] && exe=hbridge.exe
           mkdir -p ../out/bin
           if [ "${#targets[@]}" -gt 1 ]; then
-            lipo -create -output ../out/bin/hbridge $(printf 'target/%s/release/hbridge ' "${targets[@]}")
+            lipo -create -output ../out/bin/$exe $(printf 'target/%s/release/hbridge ' "${targets[@]}")
           else
-            cp "target/${targets[0]}/release/hbridge" ../out/bin/hbridge
+            cp "target/${targets[0]}/release/$exe" ../out/bin/$exe
           fi
-          file ../out/bin/hbridge
-          ../out/bin/hbridge --version
+          ../out/bin/$exe --version
       - name: package
         shell: bash
         run: |
           set -euo pipefail
           name="hbridge-$TAG-${{ matrix.name }}"
           mkdir -p "dist/$name"
-          cp out/bin/hbridge LICENSE README.md CHANGELOG.md "dist/$name/"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          cp out/bin/* LICENSE README.md CHANGELOG.md "dist/$name/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd dist && 7z a -tzip "$name.zip" "$name" >/dev/null)
+          else
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+          rm -rf "dist/$name"
       - uses: actions/upload-artifact@v4
         with:
           name: cli-${{ matrix.name }}
-          path: dist/*.tar.gz
+          path: dist/*
           if-no-files-found: error
 
   desktop:
@@ -88,6 +95,8 @@ jobs:
             bundles: "app,dmg"
             targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             flags: "--target universal-apple-darwin"
+          # Experimental, like the Windows CLI.
+          - { name: x86_64-windows, os: windows-latest, bundles: "msi,nsis" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -104,6 +113,7 @@ jobs:
             librsvg2-dev libxdo-dev patchelf file
       - name: tauri build
         working-directory: rust/desktop
+        shell: bash
         env:
           CI: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -118,7 +128,8 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           find rust/target -path '*/release/bundle/*' -type f \
-            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \) \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \
+               -o -name '*.msi' -o -name '*-setup.exe' \) \
             -exec cp {} dist/ \;
           ls -la dist
           test -n "$(ls dist)"

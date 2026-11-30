@@ -1,5 +1,8 @@
 //! `hbridge ui`: the routing page's server, driven over HTTP.
 
+// The fake harnesses are shell scripts, so these run on macOS and Linux only.
+#![cfg(unix)]
+
 mod common;
 
 use std::time::Duration;

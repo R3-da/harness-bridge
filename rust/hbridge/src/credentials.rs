@@ -89,7 +89,7 @@ fn from_source(source: &Object, env: &Env) -> Result<Option<String>> {
     }
     if let Some(command) = source.get("command") {
         let argv: Vec<String> = match command {
-            Value::String(s) => vec!["/bin/sh".into(), "-c".into(), s.clone()],
+            Value::String(s) => crate::sys::shell_argv(s),
             Value::Array(items) => items.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect(),
             _ => return Ok(None),
         };

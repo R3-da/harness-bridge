@@ -7,6 +7,8 @@
 //! port with its own token, so there is no separate `hbridge ui` to keep
 //! up to date.
 
+// No console window next to the tray icon on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
@@ -286,9 +288,7 @@ fn print_menu() {
 fn main() {
     if std::env::args().any(|a| a == "--print-menu") {
         // Exit quietly when piped into `head`, instead of panicking.
-        unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-        }
+        hbridge::sys::default_sigpipe();
         print_menu();
         return;
     }

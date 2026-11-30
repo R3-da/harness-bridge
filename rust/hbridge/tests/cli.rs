@@ -1,5 +1,8 @@
 //! Catalog, credentials, keys, shims and the general CLI.
 
+// The fake harnesses are shell scripts, so these run on macOS and Linux only.
+#![cfg(unix)]
+
 mod common;
 
 use std::os::unix::fs::PermissionsExt;

@@ -1,7 +1,6 @@
 //! Generate the short commands: ccuse, cxuse, claude-go, codex-or, ...
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -34,10 +33,44 @@ pub struct Shim {
 }
 
 impl Shim {
+    /// The script's file name: `ccuse`, or `ccuse.cmd` on Windows.
+    pub fn file_name(&self) -> String {
+        if cfg!(windows) {
+            format!("{}.cmd", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+
     pub fn render(&self, command: &[String]) -> String {
+        if cfg!(windows) {
+            self.render_cmd(command)
+        } else {
+            self.render_sh(command)
+        }
+    }
+
+    pub fn render_sh(&self, command: &[String]) -> String {
         let call = shell_join(&[command, &self.args[..]].concat());
         let tail = if self.passthrough_sep { " -- \"$@\"" } else { " \"$@\"" };
         format!("#!/bin/sh\n{SHIM_MARKER}\nexec {call}{tail}\n")
+    }
+
+    /// A Windows batch file; `%*` passes the arguments on.
+    pub fn render_cmd(&self, command: &[String]) -> String {
+        let words: Vec<String> = command.iter().chain(&self.args).map(|w| cmd_quote(w)).collect();
+        let tail = if self.passthrough_sep { " -- %*" } else { " %*" };
+        format!("@echo off\r\nrem {SHIM_MARKER}\r\n{}{tail}\r\n", words.join(" "))
+    }
+}
+
+/// Quote one word for a batch file line.
+fn cmd_quote(word: &str) -> String {
+    let word = word.replace('%', "%%");
+    if word.is_empty() || word.contains([' ', '\t', '&', '|', '<', '>', '^', '(', ')', ',', ';', '=', '"']) {
+        format!("\"{}\"", word.replace('"', "\"\""))
+    } else {
+        word
     }
 }
 
@@ -106,12 +139,12 @@ pub fn install(
     let command = command.unwrap_or_else(|| self_command(catalog));
     let mut written = Vec::new();
     for shim in plan(catalog, tools, wrap) {
-        let path = directory.join(&shim.name);
+        let path = directory.join(shim.file_name());
         if path.exists() && !is_shim(&path) && !force {
             bail!("{} exists and was not written by hbridge (use --force to replace it)", path.display());
         }
         fs::write(&path, shim.render(&command)).map_err(io)?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).map_err(io)?;
+        crate::sys::make_executable(&path).map_err(io)?;
         written.push(path);
     }
     Ok(written)
@@ -129,4 +162,25 @@ pub fn uninstall(directory: &Path) -> Vec<PathBuf> {
         }
     }
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cmd_shims_quote_for_batch_files() {
+        let shim = Shim {
+            name: "codex-go".into(),
+            args: vec!["run".into(), "codex".into(), "go".into()],
+            passthrough_sep: true,
+        };
+        let command = vec![r"C:\Program Files\hbridge\hbridge.exe".to_string()];
+        assert_eq!(
+            shim.render_cmd(&command),
+            "@echo off\r\nrem # hbridge-shim\r\n\"C:\\Program Files\\hbridge\\hbridge.exe\" run codex go -- %*\r\n"
+        );
+        assert_eq!(cmd_quote("50%"), "50%%");
+        assert_eq!(cmd_quote("a&b"), "\"a&b\"");
+    }
 }

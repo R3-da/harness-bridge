@@ -2,14 +2,14 @@
 //! quoting, subprocesses with timeouts, random tokens.
 
 use std::collections::HashMap;
-use std::ffi::CStr;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::sys;
 
 pub type Env = HashMap<String, String>;
 
@@ -31,13 +31,7 @@ pub fn home_dir() -> PathBuf {
 
 /// The account's real home, even when $HOME points at a sandbox.
 pub fn user_home() -> String {
-    unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if !pw.is_null() && !(*pw).pw_dir.is_null() {
-            return CStr::from_ptr((*pw).pw_dir).to_string_lossy().into_owned();
-        }
-    }
-    getenv("HOME").unwrap_or_else(|| "/".into())
+    crate::sys::account_home().or_else(|| getenv("HOME")).unwrap_or_else(|| "/".into())
 }
 
 /// Python's `os.path.expandvars(os.path.expanduser(path))`.
@@ -105,21 +99,20 @@ pub fn is_shim(path: &Path) -> bool {
     }
 }
 
-fn is_executable(path: &Path) -> bool {
-    fs::metadata(path).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
-}
-
 fn search_path(binary: &str, env: &Env, skip_shims: bool) -> Option<String> {
-    if binary.contains('/') {
+    if sys::is_path(binary) {
         let path = expand(binary);
-        return is_executable(&path).then(|| path_str(&path));
+        return sys::is_executable(&path).then(|| path_str(&path));
     }
     let path_var = env.get("PATH").cloned().unwrap_or_else(|| "/bin:/usr/bin".into());
-    for dir in path_var.split(':') {
+    let files = sys::command_files(binary, env.get("PATHEXT").map(String::as_str));
+    for dir in path_var.split(sys::PATH_SEPARATOR) {
         let dir = if dir.is_empty() { "." } else { dir };
-        let candidate = Path::new(dir).join(binary);
-        if is_executable(&candidate) && !(skip_shims && is_shim(&candidate)) {
-            return Some(path_str(&candidate));
+        for file in &files {
+            let candidate = Path::new(dir).join(file);
+            if sys::is_executable(&candidate) && !(skip_shims && is_shim(&candidate)) {
+                return Some(path_str(&candidate));
+            }
         }
     }
     None
@@ -139,7 +132,7 @@ pub fn which_any(binary: &str) -> Option<String> {
 /// not exist yet (its existing parent is resolved).
 pub fn realpath(path: &Path) -> PathBuf {
     if let Ok(resolved) = fs::canonicalize(path) {
-        return resolved;
+        return without_verbatim_prefix(resolved);
     }
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -153,6 +146,16 @@ pub fn realpath(path: &Path) -> PathBuf {
     match (absolute.parent(), absolute.file_name()) {
         (Some(parent), Some(name)) if parent != absolute => realpath(parent).join(name),
         _ => normalize(&absolute),
+    }
+}
+
+/// Windows' canonical paths start with `\\?\`, which many programs (and
+/// config files) don't accept; drop it when the path has a drive letter.
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
     }
 }
 
@@ -289,20 +292,7 @@ pub fn argv<S: AsRef<str>>(parts: &[S]) -> Vec<String> {
 
 pub fn random_bytes(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
-    if let Ok(mut file) = fs::File::open("/dev/urandom") {
-        if file.read_exact(&mut buf).is_ok() {
-            return buf;
-        }
-    }
-    // Never expected on macOS or Linux; still not predictable across runs.
-    let seed = Instant::now().elapsed().as_nanos() as u64 ^ std::process::id() as u64;
-    let mut x = seed | 1;
-    for byte in buf.iter_mut() {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *byte = x as u8;
-    }
+    getrandom::fill(&mut buf).expect("the OS random number generator failed");
     buf
 }
 

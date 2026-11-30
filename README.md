@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/R3-da/harness-bridge/actions/workflows/ci.yml"><img src="https://github.com/R3-da/harness-bridge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg" alt="macOS and Linux">
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows%20(experimental)-lightgrey.svg" alt="macOS, Linux, and Windows (experimental)">
   <a href="https://github.com/R3-da/harness-bridge/releases"><img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha"></a>
 </p>
 
@@ -58,13 +58,21 @@ hbridge handles all of that from one catalog.
 ## Install
 
 **Download** from [Releases](https://github.com/R3-da/harness-bridge/releases)
-(macOS and Linux, x86_64 and arm64):
+(macOS and Linux on x86_64 and arm64; Windows on x86_64, experimental):
 
-- **CLI:** `hbridge-<version>-<platform>.tar.gz` holds one static binary; put
-  `hbridge` on your `PATH`.
-- **Desktop app:** `.dmg` (macOS), `.deb`, `.rpm` or `.AppImage` (Linux).
+- **CLI:** `hbridge-<version>-<platform>.tar.gz` (`.zip` on Windows) holds
+  one binary; put `hbridge` on your `PATH`.
+- **Desktop app:** `.dmg` (macOS), `.deb`, `.rpm` or `.AppImage` (Linux),
+  `.msi` or `-setup.exe` (Windows).
   The macOS app isn't notarized yet: after copying it to Applications, run
   `xattr -dr com.apple.quarantine "/Applications/Harness Bridge.app"` once.
+
+> [!NOTE]
+> **Windows support is experimental.** It builds and passes its unit tests in
+> CI, but hasn't been used on a real Windows machine yet. Shims are `.cmd`
+> files, keys are saved in a file under your profile (no Credential Manager
+> yet), and the desktop app shows no notifications. Please report what you
+> find. WSL works like Linux.
 
 **Or build** with Cargo:
 
