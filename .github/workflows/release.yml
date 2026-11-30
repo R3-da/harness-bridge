@@ -13,8 +13,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to build, e.g. v0.2.0
+        description: Tag to build, e.g. v0.2.0 (any branch for a dry run)
         required: true
+      publish:
+        description: Attach the downloads to the release (off = dry run, artifacts only)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -142,6 +146,7 @@ jobs:
   publish:
     name: attach to the release
     needs: [cli, desktop]
+    if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
