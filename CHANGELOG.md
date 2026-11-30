@@ -9,6 +9,8 @@ hbridge writes may change between minor versions.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 
 - **Windows (experimental):** the CLI and desktop app build for Windows, with
@@ -61,6 +63,7 @@ hbridge writes may change between minor versions.
   subscriptions, OpenCode Go and OpenRouter; shims (`ccuse`, `codex-go`, ...);
   the `hbridge ui` routing page; Nix package and home-manager module.
 
-[Unreleased]: https://github.com/R3-da/harness-bridge/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/R3-da/harness-bridge/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/R3-da/harness-bridge/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/R3-da/harness-bridge/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/R3-da/harness-bridge/releases/tag/v0.1.0

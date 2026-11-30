@@ -8,7 +8,7 @@
 # black-box behaviour tests in rust/hbridge/tests, against the binary it built.
 rustPlatform.buildRustPackage {
   pname = "harness-bridge";
-  version = "0.2.0";
+  version = "0.3.0";
 
   src = lib.fileset.toSource {
     root = ../.;
