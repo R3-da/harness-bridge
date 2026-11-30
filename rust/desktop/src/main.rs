@@ -182,6 +182,22 @@ fn refresh(app: &AppHandle, last: Arc<Mutex<Option<Snapshot>>>) {
     });
 }
 
+/// The tray glyph: black on transparent. macOS treats it as a template and
+/// recolours it for the menu bar; elsewhere it is drawn as-is, and on the
+/// dark panels of GNOME, most KDE themes and Windows 11 a black glyph is next
+/// to invisible, so it is drawn white there.
+fn tray_icon() -> tauri::Result<Image<'static>> {
+    let icon = Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
+    if cfg!(target_os = "macos") {
+        return Ok(icon.to_owned());
+    }
+    let mut rgba = icon.rgba().to_vec();
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel[..3].fill(0xff);
+    }
+    Ok(Image::new_owned(rgba, icon.width(), icon.height()))
+}
+
 /// A desktop notification, best effort (no notification is not an error).
 fn notify(message: &str) {
     if cfg!(target_os = "macos") {
@@ -317,7 +333,7 @@ fn main() {
 
                 let handle = app.handle().clone();
                 let menu = build_menu(&handle, &Snapshot { entries: Vec::new(), error: None, update: None })?;
-                let icon = Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
+                let icon = tray_icon()?;
                 let menu_last = Arc::clone(&last);
                 TrayIconBuilder::with_id(TRAY_ID)
                     .icon_templated(icon)

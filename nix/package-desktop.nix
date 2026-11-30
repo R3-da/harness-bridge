@@ -58,9 +58,12 @@ rustPlatform.buildRustPackage {
     ln -s "$out/Applications/Harness Bridge.app/Contents/MacOS/hbridge-desktop" "$out/bin/hbridge-desktop"
   '';
 
-  # The tray icon loads libayatana-appindicator at run time.
-  postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
-    patchelf --add-rpath ${lib.makeLibraryPath [ libayatana-appindicator ]} "$out/bin/hbridge-desktop"
+  # The tray icon dlopen()s libayatana-appindicator at run time. Hand its
+  # path to the real binary through the GApps wrapper: $out/bin/hbridge-desktop
+  # is only the wrapper, so an rpath patched onto it never reaches the app
+  # (it panicked with "Failed to load ayatana-appindicator3" and no tray).
+  preFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
+    gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
   '';
 
   meta = {
