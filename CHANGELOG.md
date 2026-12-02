@@ -12,7 +12,9 @@ hbridge writes may change between minor versions.
 ### Changed
 
 - Dependency updates are taken by hand, one at a time: Dependabot is gone and
-  CI runs `cargo audit` on `rust/Cargo.lock` instead.
+  CI runs `cargo audit` on `rust/Cargo.lock` instead. The release workflow
+  bundles its downloads with `actions/upload-artifact@v7` and unpacks them
+  with `actions/download-artifact@v8`, which fails on a digest mismatch.
 
 ## [0.3.0] - 2026-11-30
 
