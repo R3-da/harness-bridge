@@ -30,6 +30,17 @@ jobs:
       - name: clippy
         run: nix develop -c cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      # Fails on a RustSec advisory in the lockfile. This is the whole
+      # dependency signal: updates are taken by hand, one at a time.
+      - name: cargo audit
+        run: nix develop -c cargo audit --file rust/Cargo.lock
+
   test:
     name: test (${{ matrix.os }})
     strategy:

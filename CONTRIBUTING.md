@@ -47,6 +47,19 @@ dev --real status       # against your real configs
 cd rust && cargo run -p hbridge-desktop   # the desktop app
 ```
 
+## Dependencies
+
+No Dependabot or Renovate bot. Updates come in one dependency at a time and
+are reviewed like any other change:
+
+- `cargo audit` (in the dev shell) fails CI on a RustSec advisory in
+  `rust/Cargo.lock`. `cargo update -p <crate>` moves a single crate.
+- GitHub Actions sit on floating major tags (`@v7`), so fixes inside a major
+  arrive by themselves; bump a major by hand when a run warns about it.
+- `flake.lock` (the toolchain: `rustc`, `cargo`, `cargo-tauri`) and the
+  versions in `.github/workflows/release.yml` are bumped deliberately, one at
+  a time, never as a wholesale update.
+
 ## README media
 
 The screenshots and the demo GIF in `docs/assets/` come from a throwaway demo

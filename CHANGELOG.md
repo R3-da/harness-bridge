@@ -9,6 +9,11 @@ hbridge writes may change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- Dependency updates are taken by hand, one at a time: Dependabot is gone and
+  CI runs `cargo audit` on `rust/Cargo.lock` instead.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

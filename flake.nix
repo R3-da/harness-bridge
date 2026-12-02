@@ -36,6 +36,8 @@
               clippy
               rustfmt
               rust-analyzer
+              # Advisories for rust/Cargo.lock: the check CI's audit job runs.
+              cargo-audit
               # Desktop app (rust/desktop): the Tauri CLI
               cargo-tauri
             ]
